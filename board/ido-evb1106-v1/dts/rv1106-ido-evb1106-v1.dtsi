@@ -3,19 +3,27 @@
  * Common Device Tree Include for Industio IDO-EVB1106-V1 (IDO-SOM1106-S1)
  * SoC: Rockchip RV1106 (Cortex-A7 + RISC-V MCU + 1 TOPS NPU + 8M ISP)
  *
- * Hardware notes (from IDO-SOM1106-S1 Hardware Design Guide & PINOUT):
+ * Hardware notes (aligned with factory DTB & IDO-SOM1106-S1 Hardware Design Guide):
  * - Debug UART: UART2_M1 (GPIO1_B2 TX / GPIO1_B3 RX, 115200 bps) via fiq_debugger
- * - Internal PMIC: connected on I2C1_M0 (0x6C/0x6D); DO NOT repurpose i2c1/GPIO0_A5/A6
+ * - Internal PMIC: connected on I2C1_M0 (7-bit 0x36 / 8-bit 0x6C-0x6D);
+ *                  DO NOT enable i2c1 or repurpose GPIO0_A5/A6
  * - USB2.0 OTG: shared via hardware USB switch between Type-C (Device/ADB/Loader)
  *               and onboard USB HUB (2x Type-A Host + 4G ML307R-DC + WS73V100 WiFi/BT/SLE)
- * - Ethernet: internal 10/100M FEPHY (RJ45 J11)
- * - Micro-SD: SDMMC0 (J15, GPIO3_A1..A7, VCCIO4)
- * - Audio: internal ACODEC (dual differential MIC + mono LINEOUT speaker)
- * - Camera: MIPI CSI0/1 (J14/J13, default GC2093 on I2C4_M2, 1.8V VCCIO7)
+ * - Ethernet: internal 10/100M FEPHY (RJ45 J11; LEDs led_spd GPIO0_A3, led_link GPIO0_A4)
+ * - Micro-SD: SDMMC0 (J15, GPIO3_A1..A7, VCCIO4) with vcc3v3_sd power switch (GPIO0_A0)
+ * - Audio: internal ACODEC (dual differential MIC + mono LINEOUT speaker, PA enable GPIO1_B1)
+ * - LEDs / Wireless control: work-sys (GPIO0_A2), lte_rst (GPIO1_B0), lte_wifi_pwr (GPIO4_C1)
+ * - Camera: Dual 2x2-Lane MIPI CSI GC2093
+ *           CSI0 (J14): csi2_dphy1 -> mipi0_csi2 -> rkcif_mipi_lvds -> rkisp_vir0
+ *                       I2C4_M2 (0x37), reset GPIO1_A0 (active low), pwdn GPIO3_C5 (active high)
+ *           CSI1 (J13): csi2_dphy2 -> mipi1_csi2 -> rkcif_mipi_lvds1 -> rkisp_vir1
+ *                       I2C3_M2 (0x37), reset GPIO1_A1 (active low), pwdn GPIO3_D3 (active high)
  * - Recovery key: SARADC_IN0 (GPIO4_C0, active low)
+ * - Optional RGB565 1024x600 LCD: disabled by default to preserve 40-pin J12 header muxing
  */
 
 #include "rv1106-evb.dtsi"
+#include <dt-bindings/display/media-bus-format.h>
 #include <dt-bindings/input/input.h>
 
 / {
@@ -29,6 +37,86 @@
 		};
 		simple-audio-card,codec {
 			sound-dai = <&acodec>;
+		};
+	};
+
+	leds: leds {
+		compatible = "gpio-leds";
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_leds_pins>;
+
+		work-sys {
+			label = "work-sys";
+			gpios = <&gpio0 RK_PA2 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "heartbeat";
+			default-state = "on";
+		};
+
+		led_spd {
+			label = "led_spd";
+			gpios = <&gpio0 RK_PA3 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "none";
+			linux,default-delayon = <10>;
+			linux,default-delayoff = <100>;
+		};
+
+		led_link {
+			label = "led_link";
+			gpios = <&gpio0 RK_PA4 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "none";
+			linux,default-delayon = <10>;
+			linux,default-delayoff = <0>;
+		};
+
+		lte_rst {
+			label = "lte_rst";
+			gpios = <&gpio1 RK_PB0 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+
+		lte_wifi_pwr {
+			label = "lte_wifi_pwr";
+			gpios = <&gpio4 RK_PC1 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+	};
+
+	/*
+	 * Optional 7-inch 1024x600 RGB565 LCD panel (via 40-pin J12 adapter).
+	 * Kept disabled by default so J12 GPIOs / UART4 / SPI0 are not claimed
+	 * by rgb565_pins (GPIO1_C0..D3, GPIO2_A0..A7). To enable RGB output,
+	 * set status = "okay" on panel, &rgb, &vop, and &display_subsystem.
+	 * (Factory GT911 touch on &i2c0@0x5d uses GPIO2_B0 reset / GPIO2_B1 int.)
+	 */
+	panel: panel {
+		compatible = "simple-panel";
+		bus-format = <MEDIA_BUS_FMT_RGB565_1X16>;
+		status = "disabled";
+
+		display-timings {
+			native-mode = <&rgb_panel_timing0>;
+
+			rgb_panel_timing0: timing0 {
+				clock-frequency = <50000000>;
+				hactive = <1024>;
+				vactive = <600>;
+				hback-porch = <140>;
+				hfront-porch = <160>;
+				vback-porch = <20>;
+				vfront-porch = <20>;
+				hsync-len = <20>;
+				vsync-len = <2>;
+				hsync-active = <0>;
+				vsync-active = <0>;
+				de-active = <0>;
+				pixelclk-active = <0>;
+			};
+		};
+
+		port {
+			panel_in_rgb: endpoint {
+				remote-endpoint = <&rgb_out_panel>;
+			};
 		};
 	};
 
@@ -50,7 +138,29 @@
 		regulator-max-microvolt = <3300000>;
 	};
 
-	/* Core board PMIC manages VDD_ARM autonomously on I2C1_M0 */
+	vcc3v3_sd: vcc3v3-sd {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc3v3_sd";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		enable-active-high;
+		gpio = <&gpio0 RK_PA0 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sdmmc_pwren>;
+	};
+
+	/*
+	 * Factory DTB audit note for vdd-arm / pwm0:
+	 * - The factory DTB inherited a pwm-regulator (&pwm0, 5000ns inverted,
+	 *   800mV-1000mV, init 900mV) from Rockchip rv1106g-evb1-v11.dts.
+	 * - &pwm0 defaults to pwm0m0_pins (GPIO1_A2), which is NOT routed to
+	 *   the 116-pin SOM stamp holes or the 40-pin J12 header (no J12 pin
+	 *   conflict; pwm0m1_pins on GPIO1_D2 / J12 Pin 26 is unused).
+	 * - On IDO-SOM1106-S1, the onboard PMIC (I2C1_M0, 7-bit 0x36 / 8-bit
+	 *   0x6C-0x6D) manages core rails autonomously and I2C1_M0 is kept
+	 *   disabled in Linux per board policy. Retain regulator-fixed here
+	 *   and keep &pwm0 disabled to avoid unintended PWM rail toggling.
+	 */
 	vdd_arm: vdd-arm {
 		compatible = "regulator-fixed";
 		regulator-name = "vdd_arm";
@@ -81,6 +191,9 @@
 
 &acodec {
 	#sound-dai-cells = <0>;
+	pa-ctl-gpios = <&gpio1 RK_PB1 GPIO_ACTIVE_HIGH>;
+	acodec,micbias;
+	init-mic-gain = <0x22>;
 	status = "okay";
 };
 
@@ -122,8 +235,10 @@
 	bus-width = <4>;
 	cap-sd-highspeed;
 	disable-wp;
-	pinctrl-names = "default";
+	pinctrl-names = "normal", "idle";
 	pinctrl-0 = <&sdmmc0_clk &sdmmc0_cmd &sdmmc0_det &sdmmc0_bus4>;
+	pinctrl-1 = <&sdmmc0_idle_pins &sdmmc0_det>;
+	vmmc-supply = <&vcc3v3_sd>;
 	status = "okay";
 };
 
@@ -137,12 +252,45 @@
 	status = "okay";
 };
 
-/********** MIPI CSI0 Camera Pipeline (Default: GC2093 on J14) **********/
+/********** Optional 1024x600 RGB565 Display Pipeline (Disabled by Default) **********/
+&display_subsystem {
+	status = "disabled";
+};
+
+&vop {
+	status = "disabled";
+};
+
+&rgb {
+	status = "disabled";
+	pinctrl-names = "default";
+	pinctrl-0 = <&rgb565_pins>;
+
+	ports {
+		rgb_out: port@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			rgb_out_panel: endpoint@0 {
+				reg = <0>;
+				remote-endpoint = <&panel_in_rgb>;
+			};
+		};
+	};
+};
+
+/********** Dual MIPI CSI Camera Pipeline (2x2-Lane GC2093: J14 CSI0 + J13 CSI1) **********/
 &csi2_dphy_hw {
 	status = "okay";
 };
 
+/* Disabled in 2x2-Lane split mode (csi2_dphy1 + csi2_dphy2 are used instead) */
 &csi2_dphy0 {
+	status = "disabled";
+};
+
+&csi2_dphy1 {
 	status = "okay";
 
 	ports {
@@ -154,15 +302,9 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 
-			csi_dphy_input0: endpoint@0 {
+			csi_dphy1_input0: endpoint@0 {
 				reg = <0>;
 				remote-endpoint = <&gc2093_out>;
-				data-lanes = <1 2>;
-			};
-
-			csi_dphy_input1: endpoint@1 {
-				reg = <1>;
-				remote-endpoint = <&sc3336_out>;
 				data-lanes = <1 2>;
 			};
 		};
@@ -172,14 +314,47 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 
-			csi_dphy_output: endpoint@0 {
+			csi_dphy1_output: endpoint@0 {
 				reg = <0>;
-				remote-endpoint = <&mipi_csi2_input>;
+				remote-endpoint = <&mipi0_csi2_input>;
 			};
 		};
 	};
 };
 
+&csi2_dphy2 {
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			csi_dphy2_input0: endpoint@0 {
+				reg = <0>;
+				remote-endpoint = <&gc2093_1_out>;
+				data-lanes = <1 2>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			csi_dphy2_output: endpoint@0 {
+				reg = <0>;
+				remote-endpoint = <&mipi1_csi2_input>;
+			};
+		};
+	};
+};
+
+/* CSI0 (J14): GC2093 on I2C4_M2 */
 &i2c4 {
 	status = "okay";
 	clock-frequency = <400000>;
@@ -192,37 +367,49 @@
 		reg = <0x37>;
 		clocks = <&cru MCLK_REF_MIPI0>;
 		clock-names = "xvclk";
-		reset-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_LOW>;
+		reset-gpios = <&gpio1 RK_PA0 GPIO_ACTIVE_LOW>;
+		pwdn-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&mipi_refclk_out0>;
 		rockchip,camera-module-index = <0>;
 		rockchip,camera-module-facing = "back";
 		rockchip,camera-module-name = "SIDA209300461";
 		rockchip,camera-module-lens-name = "60IRC_F20";
+
 		port {
 			gc2093_out: endpoint {
-				remote-endpoint = <&csi_dphy_input0>;
+				remote-endpoint = <&csi_dphy1_input0>;
 				data-lanes = <1 2>;
 			};
 		};
 	};
+};
 
-	sc3336: sc3336@30 {
-		compatible = "smartsens,sc3336";
+/* CSI1 (J13): GC2093 on I2C3_M2 */
+&i2c3 {
+	status = "okay";
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c3m2_xfer>;
+
+	gc2093_1: gc2093_1@37 {
+		compatible = "galaxycore,gc2093";
 		status = "okay";
-		reg = <0x30>;
-		clocks = <&cru MCLK_REF_MIPI0>;
+		reg = <0x37>;
+		clocks = <&cru MCLK_REF_MIPI1>;
 		clock-names = "xvclk";
-		reset-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio1 RK_PA1 GPIO_ACTIVE_LOW>;
+		pwdn-gpios = <&gpio3 RK_PD3 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
-		pinctrl-0 = <&mipi_refclk_out0>;
-		rockchip,camera-module-index = <0>;
+		pinctrl-0 = <&mipi_refclk_out1>;
+		rockchip,camera-module-index = <1>;
 		rockchip,camera-module-facing = "back";
-		rockchip,camera-module-name = "CMK-OT2119-PC1";
-		rockchip,camera-module-lens-name = "30IRC-F16";
+		rockchip,camera-module-name = "SIDA209300461";
+		rockchip,camera-module-lens-name = "60IRC_F20";
+
 		port {
-			sc3336_out: endpoint {
-				remote-endpoint = <&csi_dphy_input1>;
+			gc2093_1_out: endpoint {
+				remote-endpoint = <&csi_dphy2_input0>;
 				data-lanes = <1 2>;
 			};
 		};
@@ -241,9 +428,9 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 
-			mipi_csi2_input: endpoint@1 {
+			mipi0_csi2_input: endpoint@1 {
 				reg = <1>;
-				remote-endpoint = <&csi_dphy_output>;
+				remote-endpoint = <&csi_dphy1_output>;
 			};
 		};
 
@@ -252,9 +439,40 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 
-			mipi_csi2_output: endpoint@0 {
+			mipi0_csi2_output: endpoint@0 {
 				reg = <0>;
-				remote-endpoint = <&cif_mipi_in>;
+				remote-endpoint = <&cif_mipi_in0>;
+			};
+		};
+	};
+};
+
+&mipi1_csi2 {
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			mipi1_csi2_input: endpoint@1 {
+				reg = <1>;
+				remote-endpoint = <&csi_dphy2_output>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			mipi1_csi2_output: endpoint@0 {
+				reg = <0>;
+				remote-endpoint = <&cif_mipi_in1>;
 			};
 		};
 	};
@@ -262,16 +480,16 @@
 
 &rkcif {
 	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&mipi_pins>;
 };
 
 &rkcif_mipi_lvds {
 	status = "okay";
-	pinctrl-names = "default";
-	pinctrl-0 = <&mipi_pins>;
 
 	port {
-		cif_mipi_in: endpoint {
-			remote-endpoint = <&mipi_csi2_output>;
+		cif_mipi_in0: endpoint {
+			remote-endpoint = <&mipi0_csi2_output>;
 		};
 	};
 };
@@ -281,7 +499,27 @@
 
 	port {
 		mipi_lvds_sditf: endpoint {
-			remote-endpoint = <&isp_in>;
+			remote-endpoint = <&isp_in0>;
+		};
+	};
+};
+
+&rkcif_mipi_lvds1 {
+	status = "okay";
+
+	port {
+		cif_mipi_in1: endpoint {
+			remote-endpoint = <&mipi1_csi2_output>;
+		};
+	};
+};
+
+&rkcif_mipi_lvds1_sditf {
+	status = "okay";
+
+	port {
+		mipi_lvds1_sditf: endpoint {
+			remote-endpoint = <&isp_in1>;
 		};
 	};
 };
@@ -294,8 +532,18 @@
 	status = "okay";
 
 	port@0 {
-		isp_in: endpoint {
+		isp_in0: endpoint {
 			remote-endpoint = <&mipi_lvds_sditf>;
+		};
+	};
+};
+
+&rkisp_vir1 {
+	status = "okay";
+
+	port@0 {
+		isp_in1: endpoint {
+			remote-endpoint = <&mipi_lvds1_sditf>;
 		};
 	};
 };
@@ -331,7 +579,33 @@
 	};
 };
 
-/* I2C1_M0 is reserved for onboard SOM PMIC (0x6C/0x6D) */
+/* I2C1_M0 is reserved for onboard SOM PMIC (0x6C/0x6D); keep disabled */
 &i2c1 {
 	status = "disabled";
+};
+
+/* PWM0_M0 (GPIO1_A2) is internal to the SOM; keep disabled (vdd_arm uses regulator-fixed) */
+&pwm0 {
+	status = "disabled";
+};
+
+/********** Board-specific Pinctrl Groups **********/
+&pinctrl {
+	gpio-leds {
+		gpio_leds_pins: gpio-leds-pins {
+			rockchip,pins =
+				<0 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none>,
+				<0 RK_PA3 RK_FUNC_GPIO &pcfg_pull_none>,
+				<0 RK_PA4 RK_FUNC_GPIO &pcfg_pull_none>,
+				<1 RK_PB0 RK_FUNC_GPIO &pcfg_pull_none>,
+				<4 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+
+	sdmmc {
+		sdmmc_pwren: sdmmc-pwren {
+			rockchip,pins =
+				<0 RK_PA0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
 };
