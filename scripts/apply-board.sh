@@ -37,10 +37,18 @@ cp -av "${BOARD_DIR}/dts/"*.dts* "${SDK_DIR}/sysdrv/source/kernel/arch/arm/boot/
 # 4. Kernel defconfig fragment
 cp -av "${BOARD_DIR}/kernel/"*.config "${SDK_DIR}/sysdrv/source/kernel/arch/arm/configs/"
 
-# 5. BoardConfigs
+# 5. Buildroot defconfigs
+if compgen -G "${BOARD_DIR}/buildroot/*_defconfig" >/dev/null; then
+    cp -av "${BOARD_DIR}/buildroot/"*_defconfig "${SDK_DIR}/sysdrv/tools/board/buildroot/"
+    if [ -d "${SDK_DIR}/sysdrv/source/buildroot/buildroot-2023.02.6/configs" ]; then
+        cp -av "${BOARD_DIR}/buildroot/"*_defconfig "${SDK_DIR}/sysdrv/source/buildroot/buildroot-2023.02.6/configs/"
+    fi
+fi
+
+# 6. BoardConfigs
 cp -av "${BOARD_DIR}/configs/"BoardConfig-*.mk "${SDK_DIR}/project/cfg/BoardConfig_IPC/"
 
-# 6. Rootfs overlay
+# 7. Rootfs overlay
 mkdir -p "${SDK_DIR}/project/cfg/BoardConfig_IPC/overlay"
 rm -rf "${SDK_DIR}/project/cfg/BoardConfig_IPC/overlay/overlay-ido-evb1106-v1"
 cp -a "${BOARD_DIR}/overlay/overlay-ido-evb1106-v1" "${SDK_DIR}/project/cfg/BoardConfig_IPC/overlay/"

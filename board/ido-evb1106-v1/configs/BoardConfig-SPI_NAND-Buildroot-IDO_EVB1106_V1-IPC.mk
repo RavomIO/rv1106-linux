@@ -10,18 +10,19 @@ export RK_BOOTARGS_CMA_SIZE="66M"
 export RK_KERNEL_DTS=rv1106-ido-evb1106-v1-spi-nand.dts
 
 #################################################
-# BOOT_MEDIUM (SPI NAND 128MB/256MB/512MB)
+# BOOT_MEDIUM (SPI NAND 128MB: IDO-EVB1106-V1-D256N128-C)
 #################################################
 export RK_BOOT_MEDIUM=spi_nand
 export RK_UBOOT_DEFCONFIG_FRAGMENT="rk-sfc.config"
-export RK_PARTITION_CMD_IN_ENV="256K(env),256K@256K(idblock),512K(uboot),4M(boot),30M(oem),10M(userdata),-(rootfs)"
+export RK_PARTITION_CMD_IN_ENV="256K(env),1M@256K(idblock),1M(uboot),8M(boot),32M(rootfs),56M(oem),8M(userdata)"
 export RK_PARTITION_FS_TYPE_CFG=rootfs@IGNORE@ubifs,oem@/oem@ubifs,userdata@/userdata@ubifs
+export RK_UBIFS_COMP=lzo
 
 #################################################
 # TARGET_ROOTFS
 #################################################
 export LF_TARGET_ROOTFS=buildroot
-export RK_BUILDROOT_DEFCONFIG=luckfox_pico_defconfig
+export RK_BUILDROOT_DEFCONFIG=ido_evb1106_nand_defconfig
 
 #################################################
 # Defconfig & Toolchain
@@ -44,4 +45,4 @@ export RK_ENABLE_ROCKCHIP_TEST=y
 #################################################
 export RK_PRE_BUILD_OEM_SCRIPT=luckfox-buildroot-oem-pre.sh
 export RK_PRE_BUILD_USERDATA_SCRIPT=luckfox-userdata-pre.sh
-export RK_POST_OVERLAY="overlay-luckfox-config overlay-luckfox-buildroot-shadow overlay-luckfox-buildroot-nand overlay-ido-evb1106-v1"
+export RK_POST_OVERLAY="overlay-luckfox-buildroot-shadow overlay-luckfox-buildroot-nand overlay-ido-evb1106-v1"
