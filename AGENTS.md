@@ -6,13 +6,15 @@
 - **保护核心板 PMIC 总线**：`I2C1_M0`（`GPIO0_A5/A6`，地址 `0x6C/0x6D`）为核心板内部 PMIC 专用，禁止在 DTS 中启用 `i2c1` 或将其引脚复用为其他功能。
 
 ## 常用验证命令
-- 同步板级文件与幂等补丁：`./scripts/apply-board.sh`
+- 同步板级文件、Buildroot defconfig 与幂等补丁：`./scripts/apply-board.sh`
+- 全量编译 128MB SPI NAND 固件：`./scripts/build.sh spi_nand`
 - 全量编译 eMMC 固件：`./scripts/build.sh emmc`
-- 单独编译内核与 DTB：`./scripts/build.sh emmc kernel`
-- 单独编译 U-Boot：`./scripts/build.sh emmc uboot`
+- 单独编译内核与 DTB：`./scripts/build.sh spi_nand kernel`
+- 单独编译 U-Boot：`./scripts/build.sh spi_nand uboot`
+- 交叉编译并在真机运行自检程序：`./scripts/deploy-run.sh apps/board-probe`
 - 验证全部三份 DTS 编译：
   ```bash
-  make O=sdk/luckfox-pico/sysdrv/source/objs_kernel \
+  make O="$(pwd)/sdk/luckfox-pico/sysdrv/source/objs_kernel" \
        -C sdk/luckfox-pico/sysdrv/source/kernel ARCH=arm \
        CROSS_COMPILE="$(pwd)/sdk/luckfox-pico/tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-" \
        rv1106-ido-evb1106-v1-emmc.dtb rv1106-ido-evb1106-v1-spi-nand.dtb rv1106-ido-evb1106-v1-sd.dtb

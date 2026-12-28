@@ -10,9 +10,12 @@
 
 ```text
 .
+├── apps/
+│   └── board-probe/    # RV1106 uClibc 交叉编译自检应用模板（零警告）
 ├── board/ido-evb1106-v1/
+│   ├── buildroot/      # 128MB SPI NAND 精简 Buildroot defconfig
 │   ├── configs/        # 三套 BoardConfig（eMMC / SPI NAND / Micro-SD）
-│   ├── dts/            # IDO-EVB1106-V1 公共 DTSI 与三种介质 DTS
+│   ├── dts/            # 按真机出厂 DTS 对齐的公共 DTSI 与三种介质 DTS
 │   ├── host/           # Fedora 45 跨发行版依赖检查与 gcc/wget2 兼容 wrapper
 │   ├── kernel/         # 内核增量配置（GC2093、4G ML307R-DC ECM/AT、PPP）
 │   ├── overlay/        # 精简 rootfs 覆盖层（hostname、sshd、双 MIC ACODEC、RTC）
@@ -20,8 +23,9 @@
 ├── scripts/
 │   ├── install-fedora-deps.sh  # 安装 Fedora 原生编译依赖
 │   ├── fetch-sdk.sh            # 拉取开源 luckfox-pico SDK
-│   ├── apply-board.sh          # 将板级适配层与补丁同步进 SDK
-│   └── build.sh                # 一键原生编译并归档镜像到 release/<medium>/
+│   ├── apply-board.sh          # 将板级适配层、defconfig 与补丁同步进 SDK
+│   ├── build.sh                # 一键原生编译并归档镜像到 release/<medium>/
+│   └── deploy-run.sh           # 一键交叉编译并通过 ADB over TCP/IP 推到真机运行
 ├── 开发手册/            # 官方 Linux 开发/使用、NPU、星闪手册
 ├── IDO-EVB1106-V1-开发板规格书.pdf
 ├── IDO-SOM1106-S1_核心板规格书.pdf
@@ -40,18 +44,22 @@
 # 2. 拉取开源 RV1106 SDK（首次运行）
 ./scripts/fetch-sdk.sh
 
-# 3. 全量编译 eMMC 版本（默认输出至 release/emmc/）
-./scripts/build.sh emmc
+# 3. 全量编译 128MB SPI NAND 版本（与 IDO-EVB1106-V1-D256N128-C 真机匹配，约 37MB update.img）
+./scripts/build.sh spi_nand
 
-# 其他介质与分步编译示例
-./scripts/build.sh emmc kernel     # 仅重编内核与 DTB
-./scripts/build.sh emmc uboot      # 仅重编 U-Boot
-./scripts/build.sh spi_nand        # 编译 SPI NAND 版本（128MB NAND 需按需裁剪 rootfs）
+# 或编译 eMMC / Micro-SD 与分步编译示例
+./scripts/build.sh emmc            # 编译 eMMC 版本（输出至 release/emmc/）
 ./scripts/build.sh sd              # 编译 Micro-SD (TF 卡) 启动版本
-./scripts/build.sh emmc clean      # 清理构建产物
+./scripts/build.sh spi_nand kernel # 仅重编内核与 DTB
+./scripts/build.sh spi_nand uboot  # 仅重编 U-Boot
+./scripts/build.sh spi_nand clean  # 清理构建产物
+
+# 4. 交叉编译并一键部署板端自检程序（默认 ADB_TARGET=192.168.6.110:5555）
+./scripts/deploy-run.sh apps/board-probe
+ADB_TARGET=<板子IP>:5555 ./scripts/deploy-run.sh apps/board-probe -- --version
 ```
 
-编译产物位于 `release/<medium>/`，包含完整一键烧录包 `update.img` 以及各分区镜像（`download.bin`、`idblock.img`、`uboot.img`、`env.img`、`boot.img`、`oem.img`、`userdata.img`、`rootfs.img`）。
+编译产物位于 `release/<medium>/`，包含完整一键烧录包 `update.img` 以及各分区镜像（`download.bin`、`idblock.img`、`uboot.img`、`env.img`、`boot.img`、`oem.img`、`userdata.img`、`rootfs.img`）。其中 `spi_nand` 实测分区大小完全匹配 128MB SPI NAND：`boot.img` 3.6M (< 8M)、`rootfs.img` 18M (< 32M)、`oem.img` 13M (< 56M)、`userdata.img` 1.9M (< 8M)、`update.img` 37M。
 
 ---
 
@@ -69,22 +77,25 @@
 
 ## 硬件适配状态与注意事项
 
-### 已适配（基于规格书与 `IDO-SOM1106-S1_PINOUT.xlsx`）
+### 已适配（已与 `IDO-EVB1106-V1-D256N128-C` 真机出厂设备树对齐）
 - **调试串口**：`UART2_M1`（`GPIO1_B2/B3`，`fiq_debugger`，波特率 `115200`）
-- **存储介质**：eMMC（`&emmc`）、SPI NAND（`&sfc`）、Micro-SD 卡槽 J15（`&sdmmc`）
+- **存储介质**：
+  - SPI NAND（`&sfc`）：精确对齐真机 128MB 分区 `256K(env),1M@256K(idblock),1M(uboot),8M(boot),32M(rootfs),56M(oem),8M(userdata)` 与精简 Buildroot (`ido_evb1106_nand_defconfig`)
+  - eMMC（`&emmc`）与 Micro-SD 卡槽 J15（`&sdmmc`，带 `vcc3v3_sd` `GPIO0_A0` 供电使能与 idle pinctrl）
+- **底板供电与状态灯（`gpio-leds`）**：`work-sys`（`GPIO0_A2`）、`led_spd`（`GPIO0_A3`）、`led_link`（`GPIO0_A4`）、`lte_rst`（`GPIO1_B0`）、`lte_wifi_pwr`（`GPIO4_C1`，默认开启）
 - **有线网络**：内置 10/100M FEPHY（`&gmac`，默认 DHCP）
 - **USB 2.0 OTG**：`dr_mode = "otg"`（自动在 Type-C Device/ADB 与板载 USB HUB Host 之间切换；注意 Type-C 插入时 USB-A、Wi-Fi 与 4G 均被硬件切换断开）
 - **AI NPU & 视频编码**：`rknpu.ko`、`rga2`、`rkvenc`、`rkisp`、`rkcif`
-- **MIPI CSI0 摄像头**：默认启用 `GC2093`（`gc2093.ko` + `gc2093_SIDA209300461_60IRC_F20.json`），保留 `SC3336` 兼容节点
-- **音频**：内置 `ACODEC` + `I2S0`（默认配置双路差分 MIC `DiffadcLR` + 单声道 LINEOUT）
+- **双路 MIPI CSI `GC2093`**：2×2-Lane（`csi2_dphy1` + `csi2_dphy2`）；CSI0 挂 `I2C4_M2`（`reset=GPIO1_A0`, `pwdn=GPIO3_C5`），CSI1 挂 `I2C3_M2`（`reset=GPIO1_A1`, `pwdn=GPIO3_D3`），配 `gc2093.ko` + `gc2093_SIDA209300461_60IRC_F20.json`
+- **音频**：内置 `ACODEC` + `I2S0`（`pa-ctl-gpios = GPIO1_B1`、`acodec,micbias`、`init-mic-gain = 0x22`，默认双路差分 MIC `DiffadcLR` + 单声道 LINEOUT）
+- **可选 RGB565 屏**：DTSI 中以 `status = "disabled"` 沉淀 1024×600 50MHz 时序节点，默认不占用 40-pin 扩展排针 J12
 - **4G 模块（ML307R-DC）**：内核已开启 `USB_NET_CDCETHER`、`USB_SERIAL_OPTION`、`USB_ACM`、`PPP`
 - **电源与 PMIC 保护**：保留 `I2C1_M0`（`0x6C/0x6D`）供核心板内部 PMIC 独占，不在内核中复用 `i2c1` 或 `pwm0`
 - **默认登录**：`root` / `luckfox`（沿用上游 `overlay-luckfox-buildroot-shadow`，支持串口与 SSH 登录）
 
 ### 尚未包含 / 需后续补充
-- **WS73V100 Wi-Fi 6 / BLE / 星闪（SLE）驱动**：属于海思/触觉智能闭源或专有驱动包，不包含在开源 `luckfox-pico` SDK 中；需从官方网盘获取驱动源码/固件后放入 `board/ido-evb1106-v1/` 集成。
-- **RGB LCD 屏与喇叭功放使能脚（`pa-ctl-gpios`）**：因无底板完整原理图，当前未硬编码猜测 GPIO，可在实机核对引脚后补充至 `rv1106-ido-evb1106-v1.dtsi`。
-- **128MB SPI NAND 裁剪**：当前 `luckfox_pico_defconfig` 产出的 `rootfs.img`（约 195MB）面向 eMMC/SD；若你的核心板是 128MB SPI NAND，需先裁剪 Buildroot 软件包再打包 `spi_nand`。
+- **WS73V100 Wi-Fi 6 / BLE / 星闪（SLE）驱动**：属于海思/触觉智能专有驱动包（真机出厂位于 `/oem/usr/ko/{plat_soc,wifi_soc,ble_soc,sle_soc}.ko`），不包含在开源 `luckfox-pico` SDK 中；需从官方网盘获取驱动源码/固件后集成到 `board/ido-evb1106-v1/`。
+- **心跳灯驱动开关**：若自编内核需 `work-sys` 自动按 `heartbeat` 闪烁，可在 `rv1106-ido-evb1106.config` 中追加 `CONFIG_LEDS_TRIGGER_HEARTBEAT=y`。
 
 ---
 

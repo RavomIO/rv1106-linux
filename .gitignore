@@ -3,6 +3,10 @@ sdk/
 release/
 output/
 
+# Cross-compiled app binaries
+apps/board-probe/board-probe
+*.o
+
 # Archive backups & OS noise
 *.zip
 *.tar.gz
