@@ -1,0 +1,83 @@
+--- a/sysdrv/source/kernel/scripts/extract-cert.c
++++ b/sysdrv/source/kernel/scripts/extract-cert.c
+@@ -18,10 +18,13 @@
+ #include <stdbool.h>
+ #include <string.h>
+ #include <err.h>
++#include <openssl/opensslv.h>
+ #include <openssl/bio.h>
+ #include <openssl/pem.h>
+ #include <openssl/err.h>
++#if !defined(OPENSSL_NO_ENGINE) && OPENSSL_VERSION_NUMBER < 0x40000000L
+ #include <openssl/engine.h>
++#endif
+ 
+ /*
+  * OpenSSL 3.0 deprecates the OpenSSL's ENGINE API.
+@@ -57,7 +60,7 @@ static void display_openssl_errors(int l)
+ 	}
+ }
+ 
+-#ifndef OPENSSL_IS_BORINGSSL
++#if !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_NO_ENGINE) && OPENSSL_VERSION_NUMBER < 0x40000000L
+ static void drain_openssl_errors(void)
+ {
+ 	const char *file;
+@@ -119,8 +122,8 @@ int main(int argc, char **argv)
+ 		fclose(f);
+ 		exit(0);
+ 	} else if (!strncmp(cert_src, "pkcs11:", 7)) {
+-#ifdef OPENSSL_IS_BORINGSSL
+-		ERR(1, "BoringSSL does not support extracting from PKCS#11");
++#if defined(OPENSSL_IS_BORINGSSL) || defined(OPENSSL_NO_ENGINE) || OPENSSL_VERSION_NUMBER >= 0x40000000L
++		ERR(1, "OpenSSL ENGINE/PKCS#11 is not supported in this build");
+ 		exit(1);
+ #else
+ 		ENGINE *e;
+--- a/sysdrv/source/kernel/scripts/sign-file.c
++++ b/sysdrv/source/kernel/scripts/sign-file.c
+@@ -26,7 +26,9 @@
+ #include <openssl/evp.h>
+ #include <openssl/pem.h>
+ #include <openssl/err.h>
++#if !defined(OPENSSL_NO_ENGINE) && OPENSSL_VERSION_NUMBER < 0x40000000L
+ #include <openssl/engine.h>
++#endif
+ 
+ /*
+  * OpenSSL 3.0 deprecates the OpenSSL's ENGINE API.
+@@ -95,6 +97,7 @@ static void display_openssl_errors(int l)
+ 	}
+ }
+ 
++#if !defined(OPENSSL_NO_ENGINE) && OPENSSL_VERSION_NUMBER < 0x40000000L
+ static void drain_openssl_errors(void)
+ {
+ 	const char *file;
+@@ -104,6 +107,7 @@ static void drain_openssl_errors(void)
+ 		return;
+ 	while (ERR_get_error_line(&file, &line)) {}
+ }
++#endif
+ 
+ #define ERR(cond, fmt, ...)				\
+ 	do {						\
+@@ -141,6 +145,10 @@ static EVP_PKEY *read_private_key(const char *private_key_name)
+ 	EVP_PKEY *private_key;
+ 
+ 	if (!strncmp(private_key_name, "pkcs11:", 7)) {
++#if defined(OPENSSL_NO_ENGINE) || OPENSSL_VERSION_NUMBER >= 0x40000000L
++		ERR(1, "OpenSSL ENGINE/PKCS#11 is not supported in this build");
++		return NULL;
++#else
+ 		ENGINE *e;
+ 
+ 		ENGINE_load_builtin_engines();
+@@ -157,6 +165,7 @@ static EVP_PKEY *read_private_key(const char *private_key_name)
+ 		private_key = ENGINE_load_private_key(e, private_key_name,
+ 						      NULL, NULL);
+ 		ERR(!private_key, "%s", private_key_name);
++#endif
+ 	} else {
+ 		BIO *b;
+ 

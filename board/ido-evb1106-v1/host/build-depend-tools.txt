@@ -1,0 +1,10 @@
+# Cross-distro host dependency check (Fedora / Ubuntu / Arch compatible)
+# for uboot/kernel compile
+dtc --version,dtc
+# for gdb compile
+makeinfo --version,texinfo
+# for eudev compile
+gperf --version,gperf
+# for 32-bit host tools (multilib)
+sh -c 'echo "int main(){return 0;}" | gcc -x c -m32 - -o /tmp/.rv1106_m32_test && rm -f /tmp/.rv1106_m32_test',glibc-devel.i686
+make -v,make

@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Common Device Tree Include for Industio IDO-EVB1106-V1 (IDO-SOM1106-S1)
+ * SoC: Rockchip RV1106 (Cortex-A7 + RISC-V MCU + 1 TOPS NPU + 8M ISP)
+ *
+ * Hardware notes (from IDO-SOM1106-S1 Hardware Design Guide & PINOUT):
+ * - Debug UART: UART2_M1 (GPIO1_B2 TX / GPIO1_B3 RX, 115200 bps) via fiq_debugger
+ * - Internal PMIC: connected on I2C1_M0 (0x6C/0x6D); DO NOT repurpose i2c1/GPIO0_A5/A6
+ * - USB2.0 OTG: shared via hardware USB switch between Type-C (Device/ADB/Loader)
+ *               and onboard USB HUB (2x Type-A Host + 4G ML307R-DC + WS73V100 WiFi/BT/SLE)
+ * - Ethernet: internal 10/100M FEPHY (RJ45 J11)
+ * - Micro-SD: SDMMC0 (J15, GPIO3_A1..A7, VCCIO4)
+ * - Audio: internal ACODEC (dual differential MIC + mono LINEOUT speaker)
+ * - Camera: MIPI CSI0/1 (J14/J13, default GC2093 on I2C4_M2, 1.8V VCCIO7)
+ * - Recovery key: SARADC_IN0 (GPIO4_C0, active low)
+ */
+
+#include "rv1106-evb.dtsi"
+#include <dt-bindings/input/input.h>
+
+/ {
+	acodec_sound: acodec-sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "rv1106-acodec";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,mclk-fs = <256>;
+		simple-audio-card,cpu {
+			sound-dai = <&i2s0_8ch>;
+		};
+		simple-audio-card,codec {
+			sound-dai = <&acodec>;
+		};
+	};
+
+	vcc_1v8: vcc-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_1v8";
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+	};
+
+	vcc_3v3: vcc-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_3v3";
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+	};
+
+	/* Core board PMIC manages VDD_ARM autonomously on I2C1_M0 */
+	vdd_arm: vdd-arm {
+		compatible = "regulator-fixed";
+		regulator-name = "vdd_arm";
+		regulator-min-microvolt = <800000>;
+		regulator-max-microvolt = <1000000>;
+		regulator-init-microvolt = <900000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&cpu0 {
+	cpu-supply = <&vdd_arm>;
+};
+
+/********** Debug Console (UART2_M1 @ 115200) **********/
+&fiq_debugger {
+	rockchip,irq-mode-enable = <1>;
+	rockchip,baudrate = <115200>;
+	status = "okay";
+};
+
+/********** Audio (Internal ACODEC: 2x MIC + Mono Speaker) **********/
+&i2s0_8ch {
+	#sound-dai-cells = <0>;
+	status = "okay";
+};
+
+&acodec {
+	#sound-dai-cells = <0>;
+	status = "okay";
+};
+
+&dsm {
+	status = "disabled";
+};
+
+/********** Ethernet (Internal 10/100M FEPHY, J11) **********/
+&gmac {
+	status = "okay";
+};
+
+/********** USB2.0 OTG (Auto-switch Type-C Device <-> USB HUB Host) **********/
+&u2phy {
+	status = "okay";
+};
+
+&u2phy_otg {
+	rockchip,dis-u2-susphy;
+	status = "okay";
+};
+
+&usbdrd {
+	status = "okay";
+};
+
+&usbdrd_dwc3 {
+	extcon = <&u2phy>;
+	dr_mode = "otg";
+	status = "okay";
+};
+
+/********** Micro-SD Card Slot (J15, SDMMC0) **********/
+&sdmmc {
+	max-frequency = <50000000>;
+	no-sdio;
+	no-mmc;
+	no-1-8-v;
+	bus-width = <4>;
+	cap-sd-highspeed;
+	disable-wp;
+	pinctrl-names = "default";
+	pinctrl-0 = <&sdmmc0_clk &sdmmc0_cmd &sdmmc0_det &sdmmc0_bus4>;
+	status = "okay";
+};
+
+/********** SARADC & RTC **********/
+&saradc {
+	status = "okay";
+	vref-supply = <&vcc_1v8>;
+};
+
+&rtc {
+	status = "okay";
+};
+
+/********** MIPI CSI0 Camera Pipeline (Default: GC2093 on J14) **********/
+&csi2_dphy_hw {
+	status = "okay";
+};
+
+&csi2_dphy0 {
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			csi_dphy_input0: endpoint@0 {
+				reg = <0>;
+				remote-endpoint = <&gc2093_out>;
+				data-lanes = <1 2>;
+			};
+
+			csi_dphy_input1: endpoint@1 {
+				reg = <1>;
+				remote-endpoint = <&sc3336_out>;
+				data-lanes = <1 2>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			csi_dphy_output: endpoint@0 {
+				reg = <0>;
+				remote-endpoint = <&mipi_csi2_input>;
+			};
+		};
+	};
+};
+
+&i2c4 {
+	status = "okay";
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c4m2_xfer>;
+
+	gc2093: gc2093@37 {
+		compatible = "galaxycore,gc2093";
+		status = "okay";
+		reg = <0x37>;
+		clocks = <&cru MCLK_REF_MIPI0>;
+		clock-names = "xvclk";
+		reset-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&mipi_refclk_out0>;
+		rockchip,camera-module-index = <0>;
+		rockchip,camera-module-facing = "back";
+		rockchip,camera-module-name = "SIDA209300461";
+		rockchip,camera-module-lens-name = "60IRC_F20";
+		port {
+			gc2093_out: endpoint {
+				remote-endpoint = <&csi_dphy_input0>;
+				data-lanes = <1 2>;
+			};
+		};
+	};
+
+	sc3336: sc3336@30 {
+		compatible = "smartsens,sc3336";
+		status = "okay";
+		reg = <0x30>;
+		clocks = <&cru MCLK_REF_MIPI0>;
+		clock-names = "xvclk";
+		reset-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&mipi_refclk_out0>;
+		rockchip,camera-module-index = <0>;
+		rockchip,camera-module-facing = "back";
+		rockchip,camera-module-name = "CMK-OT2119-PC1";
+		rockchip,camera-module-lens-name = "30IRC-F16";
+		port {
+			sc3336_out: endpoint {
+				remote-endpoint = <&csi_dphy_input1>;
+				data-lanes = <1 2>;
+			};
+		};
+	};
+};
+
+&mipi0_csi2 {
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			mipi_csi2_input: endpoint@1 {
+				reg = <1>;
+				remote-endpoint = <&csi_dphy_output>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			mipi_csi2_output: endpoint@0 {
+				reg = <0>;
+				remote-endpoint = <&cif_mipi_in>;
+			};
+		};
+	};
+};
+
+&rkcif {
+	status = "okay";
+};
+
+&rkcif_mipi_lvds {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&mipi_pins>;
+
+	port {
+		cif_mipi_in: endpoint {
+			remote-endpoint = <&mipi_csi2_output>;
+		};
+	};
+};
+
+&rkcif_mipi_lvds_sditf {
+	status = "okay";
+
+	port {
+		mipi_lvds_sditf: endpoint {
+			remote-endpoint = <&isp_in>;
+		};
+	};
+};
+
+&rkisp {
+	status = "okay";
+};
+
+&rkisp_vir0 {
+	status = "okay";
+
+	port@0 {
+		isp_in: endpoint {
+			remote-endpoint = <&mipi_lvds_sditf>;
+		};
+	};
+};
+
+/********** 40-pin Expansion Header (J12, Raspberry Pi compatible) **********/
+/* Pin 3 (SDA) / Pin 5 (SCL): I2C0_M0 (GPIO1_A4 / GPIO1_A3, 3.3V) */
+&i2c0 {
+	status = "okay";
+	clock-frequency = <100000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0m0_xfer>;
+};
+
+/* Pin 8 (TX) / Pin 10 (RX): UART4_M1 (GPIO1_C5 / GPIO1_C4) - enable if not using RGB LCD */
+&uart4 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart4m1_xfer>;
+	status = "disabled";
+};
+
+/* Pin 19/21/23/24: SPI0_M0 (GPIO1_C2/C3/C1/C0) - enable if not using RGB LCD */
+&spi0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi0m0_pins &spi0m0_cs0>;
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "disabled";
+
+	spidev@0 {
+		compatible = "rockchip,spidev";
+		spi-max-frequency = <50000000>;
+		reg = <0>;
+	};
+};
+
+/* I2C1_M0 is reserved for onboard SOM PMIC (0x6C/0x6D) */
+&i2c1 {
+	status = "disabled";
+};

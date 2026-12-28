@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Fedora 45 (GCC 16) host-C compatibility wrapper for legacy Linux 5.10 / Buildroot 2023.02 host tools.
+# Defaults GCC 16 from gnu23 back to gnu11 (unless -std= is explicitly passed or compiling C++),
+# and downgrades GCC 14+ permerrors back to warnings for legacy C code.
+
+has_std=0
+is_cxx=0
+has_input=0
+
+for arg in "$@"; do
+    case "$arg" in
+        -std=*|--std=*)
+            has_std=1
+            ;;
+        *.cc|*.cpp|*.cxx|*.C|*.hh|*.hpp|-xc++|-x)
+            if [ "$arg" != "-x" ]; then
+                is_cxx=1
+            fi
+            ;;
+        c++|c++-header)
+            is_cxx=1
+            ;;
+        *.c|*.S|*.s|*.i|-)
+            has_input=1
+            ;;
+    esac
+done
+
+if [ "$has_std" -eq 0 ] && [ "$is_cxx" -eq 0 ] && [ "$has_input" -eq 1 ]; then
+    exec /usr/bin/gcc \
+        -std=gnu11 \
+        -Wno-error=implicit-function-declaration \
+        -Wno-error=incompatible-pointer-types \
+        -Wno-error=int-conversion \
+        "$@"
+else
+    exec /usr/bin/gcc "$@"
+fi

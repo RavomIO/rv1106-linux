@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Industio IDO-EVB1106-V1 (Micro-SD / TF Card Boot variant)
+ */
+
+/dts-v1/;
+
+#include "rv1106.dtsi"
+#include "rv1106-ido-evb1106-v1.dtsi"
+
+/ {
+	model = "Industio IDO-EVB1106-V1 (SD Card)";
+	compatible = "industio,ido-evb1106-v1-sd", "rockchip,rv1106";
+
+	chosen {
+		bootargs = "earlycon=uart8250,mmio32,0xff4c0000 console=ttyFIQ0 root=/dev/mmcblk1p6 rootwait snd_soc_core.prealloc_buffer_size_kbytes=16 coherent_pool=0";
+	};
+};

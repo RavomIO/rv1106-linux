@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Fedora 45 ships wget2 as /usr/bin/wget, which dropped --passive-ftp used by Buildroot 2023.02.
+args=()
+for arg in "$@"; do
+    case "$arg" in
+        --passive-ftp) continue ;;
+        *) args+=("$arg") ;;
+    esac
+done
+exec /usr/bin/wget "${args[@]}"

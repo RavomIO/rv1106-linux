@@ -1,0 +1,15 @@
+# Large third-party SDK & build artifacts (managed via scripts/fetch-sdk.sh & scripts/build.sh)
+sdk/
+release/
+output/
+
+# Archive backups & OS noise
+*.zip
+*.tar.gz
+*.tar.bz2
+*.tar.xz
+*.img
+*.bin
+.DS_Store
+*~
+*.swp
