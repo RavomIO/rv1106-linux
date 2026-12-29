@@ -1,0 +1,84 @@
+#!/bin/sh
+# Kernel-version and USB-role aware wireless init for IDO-EVB1106-V1 (WS73V100).
+# - On factory 5.10 kernels, preserves the original /oem/usr/ko loading path.
+# - On Linux 6.1 kernels, loads matching /lib/modules/<release>/ modules ONLY when
+#   USB is in host mode (never forces a USB role switch while Type-C is active).
+
+KREL=$(cat /proc/sys/kernel/osrelease 2>/dev/null)
+KDIR="/lib/modules/$KREL"
+USB_MODE_FILE="/sys/kernel/debug/usb/ffb00000.usb/mode"
+
+log_msg()
+{
+	echo "S60wifi_init: $*"
+	[ -w /dev/kmsg ] && echo "S60wifi_init: $*" > /dev/kmsg 2>/dev/null || true
+}
+
+get_usb_mode()
+{
+	if [ -r "$USB_MODE_FILE" ]; then
+		cat "$USB_MODE_FILE" 2>/dev/null | tr -d ' \r\n'
+		return 0
+	fi
+	if ls /sys/bus/usb/devices/usb* >/dev/null 2>&1; then
+		echo "host"
+		return 0
+	fi
+	echo "unknown"
+}
+
+insmod_if_needed()
+{
+	mod_path="$1"
+	mod_name="$2"
+	[ -f "$mod_path" ] || return 0
+	if ! grep -q "^${mod_name} " /proc/modules 2>/dev/null; then
+		insmod "$mod_path"
+	fi
+}
+
+start_k61()
+{
+	usb_mode=$(get_usb_mode)
+	if [ "$usb_mode" = "device" ]; then
+		log_msg "USB mode is device (Type-C active); skipping WS73V100 6.1 driver load without switching USB role"
+		return 0
+	fi
+	if [ "$usb_mode" != "host" ]; then
+		log_msg "USB mode is '$usb_mode' (not host); deferring WS73V100 6.1 driver load"
+		return 0
+	fi
+	log_msg "USB mode is host; loading WS73V100 6.1 modules from $KDIR"
+	insmod_if_needed "$KDIR/cfg80211.ko" cfg80211
+	insmod_if_needed "$KDIR/ws73v100_plat.ko" ws73v100_plat
+	insmod_if_needed "$KDIR/ws73v100.ko" ws73v100
+	insmod_if_needed "$KDIR/ble_soc.ko" ble_soc
+	insmod_if_needed "$KDIR/sle_soc.ko" sle_soc
+}
+
+case "$1" in
+	start)
+		case "$KREL" in
+			6.1.*)
+				start_k61
+				;;
+			*)
+				insmod /oem/usr/ko/plat_soc.ko
+				insmod /oem/usr/ko/wifi_soc.ko
+				insmod /oem/usr/ko/ble_soc.ko
+				insmod /oem/usr/ko/sle_soc.ko
+				;;
+		esac
+		;;
+	stop)
+		ifconfig wlan0 down 2>/dev/null || true
+		;;
+	status)
+		echo "kernel=$KREL usb_mode=$(get_usb_mode)"
+		grep -E '^(cfg80211|ws73v100_plat|ws73v100|ble_soc|sle_soc|plat_soc|wifi_soc) ' /proc/modules 2>/dev/null || echo "wireless_modules=none"
+		;;
+	*)
+		echo "Usage: $0 {start|stop|status}"
+		exit 1
+		;;
+esac
