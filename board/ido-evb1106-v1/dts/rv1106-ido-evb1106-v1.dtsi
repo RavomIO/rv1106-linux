@@ -13,11 +13,11 @@
  * - Micro-SD: SDMMC0 (J15, GPIO3_A1..A7, VCCIO4) with vcc3v3_sd power switch (GPIO0_A0)
  * - Audio: internal ACODEC (dual differential MIC + mono LINEOUT speaker, PA enable GPIO1_B1)
  * - LEDs / Wireless control: work-sys (GPIO0_A2), lte_rst (GPIO1_B0), lte_wifi_pwr (GPIO4_C1)
- * - Camera: Dual 2x2-Lane MIPI CSI GC2093
+ * - Camera: Dual 2x2-Lane MIPI CSI IMX415
  *           CSI0 (J14): csi2_dphy1 -> mipi0_csi2 -> rkcif_mipi_lvds -> rkisp_vir0
- *                       I2C4_M2 (0x37), reset GPIO1_A0 (active low), pwdn GPIO3_C5 (active high)
+ *                       I2C4_M2 (0x1a), reset GPIO1_A0 (active low), power GPIO3_C5 (active high)
  *           CSI1 (J13): csi2_dphy2 -> mipi1_csi2 -> rkcif_mipi_lvds1 -> rkisp_vir1
- *                       I2C3_M2 (0x37), reset GPIO1_A1 (active low), pwdn GPIO3_D3 (active high)
+ *                       I2C3_M2 (0x1a), reset GPIO1_A1 (active low), power GPIO3_D3 (active high)
  * - Recovery key: SARADC_IN0 (GPIO4_C0, active low)
  * - Optional RGB565 1024x600 LCD: disabled by default to preserve 40-pin J12 header muxing
  */
@@ -279,7 +279,7 @@
 	};
 };
 
-/********** Dual MIPI CSI Camera Pipeline (2x2-Lane GC2093: J14 CSI0 + J13 CSI1) **********/
+/********** Dual MIPI CSI Camera Pipeline (2x2-Lane IMX415: J14 CSI0 + J13 CSI1) **********/
 &csi2_dphy_hw {
 	status = "okay";
 };
@@ -303,7 +303,7 @@
 
 			csi_dphy1_input0: endpoint@0 {
 				reg = <0>;
-				remote-endpoint = <&gc2093_out>;
+				remote-endpoint = <&imx415_0_out>;
 				data-lanes = <1 2>;
 			};
 		};
@@ -335,7 +335,7 @@
 
 			csi_dphy2_input0: endpoint@0 {
 				reg = <0>;
-				remote-endpoint = <&gc2093_1_out>;
+				remote-endpoint = <&imx415_out>;
 				data-lanes = <1 2>;
 			};
 		};
@@ -353,30 +353,30 @@
 	};
 };
 
-/* CSI0 (J14): GC2093 on I2C4_M2 */
+/* CSI0 (J14): IMX415 on I2C4_M2 (2-Lane) */
 &i2c4 {
 	status = "okay";
 	clock-frequency = <400000>;
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c4m2_xfer>;
 
-	gc2093: gc2093@37 {
-		compatible = "galaxycore,gc2093";
+	imx415_0: imx415@1a {
+		compatible = "sony,imx415";
 		status = "okay";
-		reg = <0x37>;
+		reg = <0x1a>;
 		clocks = <&cru MCLK_REF_MIPI0>;
 		clock-names = "xvclk";
 		reset-gpios = <&gpio1 RK_PA0 GPIO_ACTIVE_LOW>;
-		pwdn-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_HIGH>;
+		power-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&mipi_refclk_out0>;
 		rockchip,camera-module-index = <0>;
 		rockchip,camera-module-facing = "back";
-		rockchip,camera-module-name = "SIDA209300461";
-		rockchip,camera-module-lens-name = "60IRC_F20";
+		rockchip,camera-module-name = "CMK-OT2022-PX1";
+		rockchip,camera-module-lens-name = "IR0147-36IRC-8M-F20";
 
 		port {
-			gc2093_out: endpoint {
+			imx415_0_out: endpoint {
 				remote-endpoint = <&csi_dphy1_input0>;
 				data-lanes = <1 2>;
 			};
@@ -384,30 +384,30 @@
 	};
 };
 
-/* CSI1 (J13): GC2093 on I2C3_M2 */
+/* CSI1 (J13): IMX415 on I2C3_M2 (2-Lane) */
 &i2c3 {
 	status = "okay";
 	clock-frequency = <400000>;
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c3m2_xfer>;
 
-	gc2093_1: gc2093_1@37 {
-		compatible = "galaxycore,gc2093";
+	imx415: imx415@1a {
+		compatible = "sony,imx415";
 		status = "okay";
-		reg = <0x37>;
+		reg = <0x1a>;
 		clocks = <&cru MCLK_REF_MIPI1>;
 		clock-names = "xvclk";
 		reset-gpios = <&gpio1 RK_PA1 GPIO_ACTIVE_LOW>;
-		pwdn-gpios = <&gpio3 RK_PD3 GPIO_ACTIVE_HIGH>;
+		power-gpios = <&gpio3 RK_PD3 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&mipi_refclk_out1>;
 		rockchip,camera-module-index = <1>;
 		rockchip,camera-module-facing = "back";
-		rockchip,camera-module-name = "SIDA209300461";
-		rockchip,camera-module-lens-name = "60IRC_F20";
+		rockchip,camera-module-name = "CMK-OT2022-PX1";
+		rockchip,camera-module-lens-name = "IR0147-36IRC-8M-F20";
 
 		port {
-			gc2093_1_out: endpoint {
+			imx415_out: endpoint {
 				remote-endpoint = <&csi_dphy2_input0>;
 				data-lanes = <1 2>;
 			};
