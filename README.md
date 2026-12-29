@@ -11,26 +11,29 @@
 ```text
 .
 ├── apps/
-│   └── board-probe/    # RV1106 uClibc 交叉编译自检应用模板（零警告）
+│   ├── board-probe/    # RV1106 uClibc 交叉编译自检应用模板（零警告）
+│   ├── sntp-sync/      # 零外部依赖 uClibc SNTPv4 校时客户端
+│   └── v4l-id/         # 精简 udev V4L2 设备识别工具
 ├── board/ido-evb1106-v1/
 │   ├── buildroot/      # 128MB SPI NAND 精简 Buildroot defconfig
 │   ├── configs/        # 三套 BoardConfig（eMMC / SPI NAND / Micro-SD）
-│   ├── dts/            # 按真机出厂 DTS 对齐的公共 DTSI 与三种介质 DTS
+│   ├── dts/            # 公共 DTSI（当前配置双路 IMX415）与三种介质 DTS
 │   ├── host/           # Fedora 45 跨发行版依赖检查与 gcc/wget2 兼容 wrapper
-│   ├── kernel/         # 内核增量配置（GC2093、4G ML307R-DC ECM/AT、PPP）
-│   ├── overlay/        # 精简 rootfs 覆盖层（hostname、sshd、双 MIC ACODEC、RTC）
-│   └── patches/        # 幂等 SDK 补丁（OpenSSL 4.0 extract-cert/sign-file 兼容）
-├── scripts/
-│   ├── install-fedora-deps.sh  # 安装 Fedora 原生编译依赖
-│   ├── fetch-sdk.sh            # 拉取开源 luckfox-pico SDK
-│   ├── apply-board.sh          # 将板级适配层、defconfig 与补丁同步进 SDK
-│   ├── build.sh                # 一键原生编译并归档镜像到 release/<medium>/
-│   └── deploy-run.sh           # 一键交叉编译并通过 ADB over TCP/IP 推到真机运行
-├── 开发手册/            # 官方 Linux 开发/使用、NPU、星闪手册
-├── IDO-EVB1106-V1-开发板规格书.pdf
-├── IDO-SOM1106-S1_核心板规格书.pdf
-├── IDO-SOM1106-S1_硬件设计指南.pdf
-└── IDO-SOM1106-S1_PINOUT.xlsx
+│   ├── kernel/         # 内核增量配置与 Linux 6.1 迁移记录（RKNPU/模块/诊断）
+│   ├── overlay/        # 精简 rootfs 覆盖层（hostname、sshd、双 MIC ACODEC、WS73V100、RTC/SNTP）
+│   └── patches/        # 幂等 SDK/内核补丁（OpenSSL 4.0 兼容、6.1 RKNPU 固定时钟）
+├── docs/
+│   ├── hardware/       # 规格书、硬件设计指南、核心板 PINOUT 表
+│   └── manuals/        # 官方 Linux 开发/使用、NPU、星闪手册
+└── scripts/
+    ├── install-fedora-deps.sh    # 安装 Fedora 原生编译依赖
+    ├── fetch-sdk.sh              # 拉取开源 luckfox-pico SDK
+    ├── apply-board.sh            # 将板级适配层、defconfig 与补丁同步进 SDK
+    ├── build.sh                  # 一键原生编译 5.10 固件并归档镜像到 release/<medium>/
+    ├── build-kernel61.sh         # 独立编译 Linux 6.1.172 内核、DTB、模块与 boot.img
+    ├── install-rknpu61.py        # 单独部署/回退 6.1 RKNPU 模块
+    ├── install-kernel61-modules.py # 原子部署 6.1 模块、v4l_id、sntp-sync 与启动脚本
+    └── deploy-run.sh             # 一键交叉编译并通过 ADB over TCP/IP 推到真机运行
 ```
 
 ---
@@ -86,7 +89,7 @@ ADB_TARGET=<板子IP>:5555 ./scripts/deploy-run.sh apps/board-probe -- --version
 - **有线网络**：内置 10/100M FEPHY（`&gmac`，默认 DHCP）
 - **USB 2.0 OTG**：`dr_mode = "otg"`（自动在 Type-C Device/ADB 与板载 USB HUB Host 之间切换；注意 Type-C 插入时 USB-A、Wi-Fi 与 4G 均被硬件切换断开）
 - **AI NPU & 视频编码**：`rknpu.ko`、`rga2`、`rkvenc`、`rkisp`、`rkcif`
-- **双路 MIPI CSI `GC2093`**：2×2-Lane（`csi2_dphy1` + `csi2_dphy2`）；CSI0 挂 `I2C4_M2`（`reset=GPIO1_A0`, `pwdn=GPIO3_C5`），CSI1 挂 `I2C3_M2`（`reset=GPIO1_A1`, `pwdn=GPIO3_D3`），配 `gc2093.ko` + `gc2093_SIDA209300461_60IRC_F20.json`
+- **双路 MIPI CSI `IMX415`**：2×2-Lane（`csi2_dphy1` + `csi2_dphy2`）；CSI0 挂 `I2C4_M2`（`0x1a`，`reset=GPIO1_A0`, `power=GPIO3_C5`），CSI1 挂 `I2C3_M2`（`0x1a`，`reset=GPIO1_A1`, `power=GPIO3_D3`）；内核同时保留 `gc2093.ko` 支持（原厂出厂默认配置为 `GC2093` `0x37`）
 - **音频**：内置 `ACODEC` + `I2S0`（`pa-ctl-gpios = GPIO1_B1`、`acodec,micbias`、`init-mic-gain = 0x22`，默认双路差分 MIC `DiffadcLR` + 单声道 LINEOUT）
 - **可选 RGB565 屏**：DTSI 中以 `status = "disabled"` 沉淀 1024×600 50MHz 时序节点，默认不占用 40-pin 扩展排针 J12
 - **4G 模块（ML307R-DC）**：内核已开启 `USB_NET_CDCETHER`、`USB_SERIAL_OPTION`、`USB_ACM`、`PPP`
@@ -100,5 +103,5 @@ ADB_TARGET=<板子IP>:5555 ./scripts/deploy-run.sh apps/board-probe -- --version
 ---
 
 ## 如何分辨板载是 eMMC 还是 SPI NAND
-1. **看核心板丝印 / 芯片封装**（对照 `IDO-SOM1106-S1_核心板规格书.pdf` 第 4 页与第 11 页）：eMMC 为较大的 BGA 方形芯片（8GB），SPI NAND 为较小的 8-pin WSON/SOP 芯片（128/256/512MB）；包装标签型号含 `E8` 为 eMMC，含 `N128`/`N256`/`N512` 为 NAND。
+1. **看核心板丝印 / 芯片封装**（对照 `docs/hardware/IDO-SOM1106-S1_核心板规格书.pdf` 第 4 页与第 11 页）：eMMC 为较大的 BGA 方形芯片（8GB），SPI NAND 为较小的 8-pin WSON/SOP 芯片（128/256/512MB）；包装标签型号含 `E8` 为 eMMC，含 `N128`/`N256`/`N512` 为 NAND。
 2. **插 Type-C 进 Loader 模式查**：按住背面 `Recovery` 键上电，在主机用瑞芯微 `upgrade_tool` / `RKDevTool` 读取 Flash 信息即可直接看到 eMMC 或 SPI NAND 容量。
