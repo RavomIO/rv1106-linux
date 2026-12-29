@@ -7,6 +7,9 @@ output/
 apps/board-probe/board-probe
 apps/sntp-sync/sntp-sync
 apps/v4l-id/v4l_id
+apps/acodec-init/acodec-init
+apps/robot-check/robot-check
+apps/rknn-check/rknn-check
 *.o
 __pycache__/
 

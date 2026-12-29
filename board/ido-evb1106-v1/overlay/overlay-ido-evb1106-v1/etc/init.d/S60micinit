@@ -1,9 +1,12 @@
 #!/bin/sh
-# Initialize RV1106 internal ACODEC for IDO-EVB1106-V1 dual differential microphones
-[ -f /etc/profile.d/RkEnv.sh ] && source /etc/profile.d/RkEnv.sh
+# Initialize RV1106 internal ACODEC for IDO-EVB1106-V1 dual differential microphones.
+# Prefers zero-dependency /usr/sbin/acodec-init and falls back to amixer if present.
+[ -f /etc/profile.d/RkEnv.sh ] && . /etc/profile.d/RkEnv.sh
 case "$1" in
 	start)
-		if command -v amixer >/dev/null 2>&1; then
+		if [ -x /usr/sbin/acodec-init ]; then
+			/usr/sbin/acodec-init --init >/dev/null 2>&1 || true
+		elif command -v amixer >/dev/null 2>&1; then
 			amixer set 'ADC ALC Left' 26 >/dev/null 2>&1
 			amixer set 'ADC ALC Right' 26 >/dev/null 2>&1
 			amixer set 'ADC MIC Left Gain' 3 >/dev/null 2>&1
@@ -12,7 +15,19 @@ case "$1" in
 			amixer set 'ADC Mode' 'DiffadcLR' >/dev/null 2>&1
 		fi
 		;;
+	status)
+		if [ -x /usr/sbin/acodec-init ]; then
+			/usr/sbin/acodec-init --list | grep -E 'ADC (ALC|MIC|Mode)'
+		else
+			echo "acodec-init not installed"
+			exit 1
+		fi
+		;;
+	stop|restart|reload)
+		exit 0
+		;;
 	*)
+		echo "Usage: $0 {start|status|stop|restart}"
 		exit 0
 		;;
 esac

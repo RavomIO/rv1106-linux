@@ -98,7 +98,7 @@ fi
 if [ "${ACTION}" = "configure" ] || [ "${ACTION}" = "all" ]; then
     sync_board_files
     mkdir -p "${OUT_DIR}"
-    make_k rv1106_defconfig rv1106-evb.config rv1106-nand.config rv1106-ido-evb1106.config
+    make_k rv1106_defconfig rv1106-evb.config rv1106-nand.config rv1106-ido-evb1106.config rv1106-ido-evb1106-k61.config
 fi
 
 if [ "${ACTION}" = "build" ] || [ "${ACTION}" = "all" ]; then

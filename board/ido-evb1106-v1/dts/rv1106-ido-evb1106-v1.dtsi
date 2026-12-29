@@ -251,6 +251,11 @@
 	status = "okay";
 };
 
+/* Hardware watchdog (/dev/watchdog, snps,dw-wdt @ 0xff5a0000) */
+&wdt {
+	status = "okay";
+};
+
 /********** Optional 1024x600 RGB565 Display Pipeline (Disabled by Default) **********/
 &display_subsystem {
 	status = "disabled";
@@ -558,26 +563,33 @@
 	pinctrl-0 = <&i2c0m0_xfer>;
 };
 
-/* Pin 8 (TX) / Pin 10 (RX): UART4_M1 (GPIO1_C5 / GPIO1_C4) - enable if not using RGB LCD */
+/* Pin 8 (TX) / Pin 10 (RX): UART4_M1 (GPIO1_C5 / GPIO1_C4) - RGB LCD disabled */
 &uart4 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&uart4m1_xfer>;
-	status = "disabled";
+	status = "okay";
 };
 
-/* Pin 19/21/23/24: SPI0_M0 (GPIO1_C2/C3/C1/C0) - enable if not using RGB LCD */
+/* Pin 19/21/23/24: SPI0_M0 (GPIO1_C2/C3/C1/C0) - RGB LCD disabled */
 &spi0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&spi0m0_pins &spi0m0_cs0>;
 	#address-cells = <1>;
 	#size-cells = <0>;
-	status = "disabled";
+	status = "okay";
 
 	spidev@0 {
 		compatible = "rockchip,spidev";
 		spi-max-frequency = <50000000>;
 		reg = <0>;
 	};
+};
+
+/* Pin 7: PWM2_M1 (GPIO2_A6, 3.3V) - no conflict with I2C0/UART4/SPI0/PMIC */
+&pwm2 {
+	pinctrl-names = "active";
+	pinctrl-0 = <&pwm2m1_pins>;
+	status = "okay";
 };
 
 /* I2C1_M0 is reserved for onboard SOM PMIC (0x6C/0x6D); keep disabled */
