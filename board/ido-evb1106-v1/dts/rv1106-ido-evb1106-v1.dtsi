@@ -485,6 +485,7 @@
 
 &rkcif_mipi_lvds {
 	status = "okay";
+	rockchip,dphy_hw = <&csi2_dphy_hw>;
 
 	port {
 		cif_mipi_in0: endpoint {
@@ -505,6 +506,7 @@
 
 &rkcif_mipi_lvds1 {
 	status = "okay";
+	rockchip,dphy_hw = <&csi2_dphy_hw>;
 
 	port {
 		cif_mipi_in1: endpoint {
