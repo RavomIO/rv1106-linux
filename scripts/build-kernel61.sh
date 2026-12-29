@@ -12,11 +12,12 @@ WRAPPER_DIR="${BOARD_DIR}/host/wrappers"
 usage() {
     cat <<EOF
 Usage:
-  $0 [configure|build|modules_install|bootimg|all]
+  $0 [configure|build|rknpu|modules_install|bootimg|all]
 
 Targets (isolated from sdk/luckfox-pico 5.10 build):
   configure        Sync DTS/config fragment and merge rv1106 6.1 defconfigs
   build            Build zImage, all three DTBs, and kernel modules (default: all)
+  rknpu            Refresh modules and stage rknpu.ko without rebuilding boot.img
   modules_install  Install modules into sdk/objs_kernel-6.1/modules_out
   bootimg          Package isolated SPI NAND FIT boot.img into release/spi_nand-k61/
   all              configure + build + bootimg
@@ -29,7 +30,7 @@ case "${ACTION}" in
         usage
         exit 0
         ;;
-    configure|build|modules_install|bootimg|all)
+    configure|build|rknpu|modules_install|bootimg|all)
         ;;
     *)
         echo "Error: unknown action '${ACTION}'" >&2
@@ -50,6 +51,26 @@ if [ ! -x "${CROSS_COMPILE}gcc" ]; then
     exit 1
 fi
 
+apply_kernel61_patches() {
+    local file
+    for file in "${BOARD_DIR}/patches/kernel61/"*.patch; do
+        [ -f "$file" ] || continue
+        if git -C "$KERNEL_DIR" apply --reverse --check "$file" 2>/dev/null; then
+            continue
+        fi
+        echo "[build-kernel61] Applying ${file##*/}"
+        git -C "$KERNEL_DIR" apply --check "$file"
+        git -C "$KERNEL_DIR" apply "$file"
+    done
+}
+
+stage_rknpu() {
+    local dest="$ROOT_DIR/release/spi_nand-k61"
+    mkdir -p "$dest"
+    "${CROSS_COMPILE}strip" --strip-debug -o "$dest/rknpu.ko" "$OUT_DIR/drivers/rknpu/rknpu.ko"
+    ls -lh "$dest/rknpu.ko"
+}
+
 sync_board_files() {
     cp -av "${BOARD_DIR}/dts/"*.dts* "${KERNEL_DIR}/arch/arm/boot/dts/"
     cp -av "${BOARD_DIR}/kernel/"*.config "${KERNEL_DIR}/arch/arm/configs/"
@@ -59,6 +80,20 @@ make_k() {
     ARCH=arm CROSS_COMPILE="${CROSS_COMPILE}" HOSTCC="${WRAPPER_DIR}/gcc" \
         make O="${OUT_DIR}" -C "${KERNEL_DIR}" "$@"
 }
+
+case "$ACTION" in
+    configure|build|rknpu|all) apply_kernel61_patches ;;
+esac
+
+if [ "$ACTION" = rknpu ]; then
+    if [ ! -s "$OUT_DIR/Module.symvers" ] || ! grep -qx 'CONFIG_ROCKCHIP_RKNPU=m' "$OUT_DIR/.config"; then
+        echo "Prepare the matching kernel with ./scripts/build-kernel61.sh all first." >&2
+        exit 1
+    fi
+    # A single .ko target truncates Module.symvers for the other board modules.
+    make_k -j"$(nproc)" modules
+    stage_rknpu
+fi
 
 if [ "${ACTION}" = "configure" ] || [ "${ACTION}" = "all" ]; then
     sync_board_files
@@ -72,6 +107,7 @@ if [ "${ACTION}" = "build" ] || [ "${ACTION}" = "all" ]; then
         rv1106-ido-evb1106-v1-spi-nand.dtb \
         rv1106-ido-evb1106-v1-emmc.dtb \
         rv1106-ido-evb1106-v1-sd.dtb
+    stage_rknpu
     echo "[build-kernel61] Artifacts:"
     ls -lh "${OUT_DIR}/arch/arm/boot/zImage" \
            "${OUT_DIR}/arch/arm/boot/dts/"rv1106-ido-evb1106-v1-*.dtb

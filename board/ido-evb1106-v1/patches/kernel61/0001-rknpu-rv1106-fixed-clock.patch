@@ -1,0 +1,85 @@
+--- a/drivers/rknpu/rknpu_devfreq.c
++++ b/drivers/rknpu/rknpu_devfreq.c
+@@ -7,6 +7,7 @@
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
+ #include <linux/devfreq_cooling.h>
++#include <linux/of.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/regmap.h>
+ #include <../drivers/devfreq/governor.h>
+@@ -395,6 +396,16 @@
+ 	unsigned int dyn_power_coeff = 0;
+ 	int ret = 0;
+ 
++	/* RV1106 boards without OPPs use the rate assigned by the DT. */
++	if (of_device_is_compatible(dev->of_node, "rockchip,rv1106-rknpu") &&
++	    !of_property_read_bool(dev->of_node, "operating-points-v2") &&
++	    !of_property_read_bool(dev->of_node, "operating-points")) {
++		rknpu_dev->current_freq = clk_get_rate(rknpu_dev->clks[0].clk);
++		dev_info(dev, "fixed NPU clock: %lu Hz (no OPP table)\n",
++			 rknpu_dev->current_freq);
++		return 0;
++	}
++
+ 	info->data = &rockchip_npu_opp_data;
+ 	rockchip_get_opp_data(rockchip_npu_of_match, info);
+ 	ret = rockchip_init_opp_table(dev, info, "clk_npu", "rknpu");
+@@ -856,12 +867,15 @@
+ 
+ void rknpu_devfreq_remove(struct rknpu_device *rknpu_dev)
+ {
++	/* No active table or governor after a fixed-clock probe or init failure. */
++	if (!rknpu_dev->devfreq)
++		return;
++
+ 	if (rknpu_dev->mdev_info) {
+ 		rockchip_system_monitor_unregister(rknpu_dev->mdev_info);
+ 		rknpu_dev->mdev_info = NULL;
+ 	}
+-	if (rknpu_dev->devfreq)
+-		devfreq_remove_governor(&devfreq_rknpu_ondemand);
++	devfreq_remove_governor(&devfreq_rknpu_ondemand);
+ #if KERNEL_VERSION(5, 10, 198) <= LINUX_VERSION_CODE
+ 	rockchip_uninit_opp_table(rknpu_dev->dev, &rknpu_dev->opp_info);
+ #else
+--- a/drivers/rknpu/rknpu_debugger.c
++++ b/drivers/rknpu/rknpu_debugger.c
+@@ -250,11 +250,17 @@
+ 	struct rknpu_debugger *debugger = node->debugger;
+ 	struct rknpu_device *rknpu_dev =
+ 		container_of(debugger, struct rknpu_device, debugger);
+-	unsigned long current_volt = 0;
+-
++	int current_volt;
++
++	if (!rknpu_dev->vdd) {
++		seq_puts(m, "unavailable\n");
++		return 0;
++	}
+ 	current_volt = regulator_get_voltage(rknpu_dev->vdd);
+-
+-	seq_printf(m, "%lu\n", current_volt);
++	if (current_volt < 0)
++		return current_volt;
++
++	seq_printf(m, "%d\n", current_volt);
+ 
+ 	return 0;
+ }
+--- a/drivers/rknpu/rknpu_drv.c
++++ b/drivers/rknpu/rknpu_drv.c
+@@ -436,7 +436,12 @@
+ 		break;
+ 	case RKNPU_GET_VOLT:
+ #ifndef FPGA_PLATFORM
+-		args->value = regulator_get_voltage(rknpu_dev->vdd);
++		if (!rknpu_dev->vdd)
++			return -ENODATA;
++		ret = regulator_get_voltage(rknpu_dev->vdd);
++		if (ret < 0)
++			return ret;
++		args->value = ret;
+ #endif
+ 		ret = 0;
+ 		break;
