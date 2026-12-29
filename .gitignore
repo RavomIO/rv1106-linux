@@ -5,7 +5,10 @@ output/
 
 # Cross-compiled app binaries
 apps/board-probe/board-probe
+apps/sntp-sync/sntp-sync
+apps/v4l-id/v4l_id
 *.o
+__pycache__/
 
 # Archive backups & OS noise
 *.zip

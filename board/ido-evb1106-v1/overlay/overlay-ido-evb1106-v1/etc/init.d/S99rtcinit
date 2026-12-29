@@ -1,13 +1,60 @@
 #!/bin/sh
-# Calibrate RTC if year is stuck at 1969/1970 epoch
+# Sync system clock and hardware RTC (/dev/rtc0) from trusted NTP servers.
+# Never hardcodes a fallback date and never overwrites a running clock when offline.
+
+SNTP_BIN="/usr/sbin/sntp-sync"
+NTP_SERVERS="ntp.aliyun.com ntp.tencent.com time.cloudflare.com pool.ntp.org"
+
+sync_once()
+{
+	[ -x "$SNTP_BIN" ] || return 1
+	if "$SNTP_BIN" --apply --timeout 3 $NTP_SERVERS >/dev/null 2>&1; then
+		if command -v hwclock >/dev/null 2>&1 && [ -e /dev/rtc0 ]; then
+			hwclock -w -u >/dev/null 2>&1 || true
+		fi
+		return 0
+	fi
+	return 1
+}
+
+wait_and_sync()
+{
+	i=0
+	while [ "$i" -lt 20 ]; do
+		if route -n 2>/dev/null | grep -q '^0\.0\.0\.0'; then
+			if sync_once; then
+				return 0
+			fi
+		fi
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
 case "$1" in
 	start)
-		if hwclock 2>/dev/null | grep -qE "1969|1970"; then
-			date -s "2026-01-01 00:00:00" >/dev/null 2>&1 || true
-			hwclock -w >/dev/null 2>&1 || true
+		wait_and_sync >/dev/null 2>&1 &
+		;;
+	sync)
+		if sync_once; then
+			echo "S99rtcinit: synced sys=$(date -u '+%Y-%m-%d %H:%M:%S UTC') rtc=$(hwclock -r -u 2>/dev/null)"
+		else
+			echo "S99rtcinit: NTP unreachable; clock left unchanged" >&2
+			exit 1
 		fi
 		;;
-	*)
+	status)
+		echo "sys_utc=$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+		if command -v hwclock >/dev/null 2>&1 && [ -e /dev/rtc0 ]; then
+			echo "rtc_utc=$(hwclock -r -u 2>/dev/null)"
+		fi
+		;;
+	stop|restart|reload)
 		exit 0
+		;;
+	*)
+		echo "Usage: $0 {start|sync|status|stop|restart}"
+		exit 1
 		;;
 esac
