@@ -1,0 +1,30 @@
+From: IDO-EVB1106-V1 BSP <bsp@local>
+Subject: [PATCH] video/rockchip/mpp: bind RV1106 rkvenc to VEPU540C (rkvenc_540c_data)
+
+RV1106 integrates the VEPU540C H.264/H.265/JPEG hardware encoder core
+declared in rv1106.dtsi as "rockchip,rkv-encoder-rv1106" (non-IOMMU,
+attached to &mpp_srv). Match this compatible to rkvenc_540c_data so
+rk_vcodec.ko exposes /dev/mpp_service on Linux 6.1.
+---
+ drivers/video/rockchip/mpp/mpp_rkvenc2.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/drivers/video/rockchip/mpp/mpp_rkvenc2.c b/drivers/video/rockchip/mpp/mpp_rkvenc2.c
+index 111111111111..222222222222 100644
+--- a/drivers/video/rockchip/mpp/mpp_rkvenc2.c
++++ b/drivers/video/rockchip/mpp/mpp_rkvenc2.c
+@@ -2862,6 +2862,12 @@ static const struct of_device_id mpp_rkvenc_dt_match[] = {
+ 		.data = &rkvenc_540c_data,
+ 	},
+ #endif
++#ifdef CONFIG_CPU_RV1106
++	{
++		.compatible = "rockchip,rkv-encoder-rv1106",
++		.data = &rkvenc_540c_data,
++	},
++#endif
+ #ifdef CONFIG_CPU_RK3588
+ 	{
+ 		.compatible = "rockchip,rkv-encoder-v2-core",
+-- 
+2.47.0

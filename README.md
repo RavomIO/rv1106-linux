@@ -11,7 +11,10 @@
 ```text
 .
 ├── apps/
+│   ├── acodec-init/    # 零外部依赖 RV1106 ACODEC 双麦 ALSA 控制初始化工具
 │   ├── board-probe/    # RV1106 uClibc 交叉编译自检应用模板（零警告）
+│   ├── rknn-check/     # RKNN Runtime 2.3.2 隔离加载与 NPU 回归检查工具
+│   ├── robot-check/    # PREEMPT/HRTIMER/WDT/UART4/SPI0/PWM2 硬件自检工具
 │   ├── sntp-sync/      # 零外部依赖 uClibc SNTPv4 校时客户端（~9.4 KiB）
 │   └── v4l-id/         # 精简 udev V4L2 设备识别工具（~5.3 KiB）
 ├── board/ido-evb1106-v1/
@@ -30,9 +33,10 @@
     ├── fetch-sdk.sh                # 拉取开源 luckfox-pico SDK
     ├── apply-board.sh              # 将板级适配层、defconfig 与补丁同步进 SDK
     ├── build.sh                    # 一键原生编译 5.10 固件并归档镜像到 release/<medium>/
-    ├── build-kernel61.sh           # 独立编译 Linux 6.1.172 内核、DTB、模块与 SPI NAND boot.img
+    ├── build-kernel61.sh           # 独立编译 Linux 6.1.172（PREEMPT/HRTIMER/MPP）内核、DTB、模块与 boot.img
+    ├── build-mpp-rv1106.sh         # 交叉编译开源 rockchip-linux/mpp（RV1106 VEPU540C + CMA）
     ├── install-rknpu61.py          # 单独部署/回退 6.1 RKNPU 模块
-    ├── install-kernel61-modules.py # 原子部署 6.1 全部模块、v4l_id、sntp-sync 与启动脚本
+    ├── install-kernel61-modules.py # 原子部署 6.1 全部模块、工具、RKNN 2.3.2 与启动脚本
     └── deploy-run.sh               # 一键交叉编译并通过 ADB over TCP/IP 推到真机运行
 ```
 
@@ -116,11 +120,16 @@ ADB_TARGET=<板子IP>:5555 ./scripts/deploy-run.sh apps/board-probe -- --version
 - **有线网络**：内置 10/100M FEPHY（`&gmac`，默认 DHCP）
 - **系统时钟与 RTC**：内置 `rockchip-rtc`（`/dev/rtc0`）配合 `apps/sntp-sync` 与 `S99rtcinit`，联网后向可信 NTP 校时并回写 RTC，离线不覆写运行中时钟
 - **USB 2.0 OTG**：`dr_mode = "otg"`（自动在 Type-C Device/ADB 与板载 USB HUB Host 之间切换；注意 Type-C 插入时 USB-A、Wi-Fi 与 4G 均被硬件切换断开）
-- **AI NPU 与视觉加速（6.1.172 已冷启动验证）**：
-  - `rknpu.ko`（v0.9.8，420 MHz 固定时钟补丁，`non-iommu`）→ `/dev/rknpu`
+- **AI NPU、视觉加速与视频编码（6.1.172 已冷启动验证）**：
+  - `rknpu.ko`（v0.9.8，420 MHz 固定时钟补丁，`non-iommu`）→ `/dev/rknpu`；配套隔离部署的 RKNN Runtime `2.3.2`（`/opt/rknn-2.3.2/lib/librknnmrt.so`，不触碰 `/oem`）
+  - `rk_vcodec.ko`（VEPU540C `HW_ID: 0x50603313`）→ `/dev/mpp_service` + `/dev/rk_dma_heap/rk-dma-heap-cma`，配合开源 `rockchip-linux/mpp` 实测 720p H.264 124.7 FPS / H.265 131.8 FPS（`ffmpeg` 全量解码零报错）
   - `rga3.ko`（v1.3.13，RGA2 hw `3.3.87975`）→ `/dev/rga`
   - `rve.ko`（v1.0.5）→ `/dev/rve`
   - `rk_dvbm`、`phy-rockchip-csi2-dphy*`、`video_rkcif`、`video_rkisp`、`v4l_id` 自动加载无报错
+- **机器人主控实时性与 J12 外设（6.1.172 已实测通过）**：
+  - 已启用 `CONFIG_PREEMPT=y`、`CONFIG_HIGH_RES_TIMERS=y`（`clock_getres = 1 ns`）、硬件看门狗 `&wdt`（`/dev/watchdog`，44s）
+  - 已启用 40-pin J12 `UART4`（`/dev/ttyS4`，Pin 8/10）、`SPI0`（`/dev/spidev0.0`，Pin 19/21/23/24）与 `PWM2_M1`（`pwmchip0`，Pin 7 `GPIO2_A6`），无引脚冲突
+  - 已部署 `acodec-init` + `S60micinit` 开机初始化双路差分麦克风（`DiffadcLR`、`VREFx0_975`）
 - **双路 MIPI CSI `IMX415`**：2×2-Lane（`csi2_dphy1` + `csi2_dphy2`）；CSI0 挂 `I2C4_M2`（`0x1a`，`reset=GPIO1_A0`，`power=GPIO3_C5`），CSI1 挂 `I2C3_M2`（`0x1a`，`reset=GPIO1_A1`，`power=GPIO3_D3`）；内核同时保留 `gc2093.ko` 支持（原厂出厂默认配置为 `GC2093` `0x37`）
 - **无线启动适配（WS73V100）**：内核已开启 `CONFIG_BT` / `CONFIG_BT_LE`，`S60wifi_init` 按内核版本和 USB 角色选择驱动（6.1 下 Type-C `device` 模式跳过加载不强切 USB，独立供电 `host` 模式加载 `/lib/modules/6.1.172/{cfg80211,ws73v100_plat,ws73v100,ble_soc,sle_soc}.ko`；5.10 保留原厂路径）
 - **音频**：内置 `ACODEC` + `I2S0`（`pa-ctl-gpios = GPIO1_B1`、`acodec,micbias`、`init-mic-gain = 0x22`，默认双路差分 MIC `DiffadcLR` + 单声道 LINEOUT）
@@ -131,9 +140,7 @@ ADB_TARGET=<板子IP>:5555 ./scripts/deploy-run.sh apps/board-probe -- --version
 
 ### 已知限制与待推进项（详见 GitHub Issues）
 - **IMX415 实体模组探测（#6）**：6.1 驱动与双路时钟/GPIO 矩阵排查已排除软件侧因素，待现场核对 FPC 排线、24-pin 线序与供电后验证取帧。
-- **WS73V100 独立供电实测（#7）**：专有驱动源码（`sdk/ws73v100-wifi/`）不提交进本仓库；6.1 驱动与 `S60wifi_init` 已部署，待切换 9–30V DC-IN 独立供电并拔出 Type-C 后实测 USB Host 枚举与联网。
-- **Linux 6.1 视频硬件编码（#8）**：原厂 5.10 `mpp_vcodec.ko` / `rockit.ko` 仅提供 `.S` 汇编无 6.1 源码，6.1 开机脚本已显式跳过旧版二进制；如需 6.1 硬件编码需待 6.1 KMPP 或 non-IOMMU `rk_vcodec` + 用户态 MPP 移植。
-- **RKNN Runtime 2.3.2 与机器人主控增强（#10, #11）**：待完成应用级隔离部署 RKNN Runtime 2.3.2，以及按需启用 `CONFIG_PREEMPT`、`CONFIG_HIGH_RES_TIMERS`、`&wdt`（`/dev/watchdog`）、J12 `UART4`/`SPI0`/PWM 与 `S60micinit` 音频初始化。
+- **WS73V100 独立供电实测（#7）**：专有驱动源码（`sdk/ws73v100-wifi/`）不提交进本仓库；6.1 驱动（已对齐 `PREEMPT` vermagic）与 `S60wifi_init` 已部署，待切换 9–30V DC-IN 独立供电并拔出 Type-C 后实测 USB Host 枚举与联网。
 
 ---
 

@@ -1,0 +1,136 @@
+diff --git a/kmpp/kmpp_legacy.c b/kmpp/kmpp_legacy.c
+index 832aa72..a59ff88 100644
+--- a/kmpp/kmpp_legacy.c
++++ b/kmpp/kmpp_legacy.c
+@@ -545,6 +545,10 @@ static MPP_RET notify(Kmpp *ctx, MppBufferGroup group)
+     return ret;
+ }
+ 
++#ifndef F_DUPFD_CLOEXEC
++#define F_DUPFD_CLOEXEC 1030
++#endif
++
+ static MPP_RET get_fd(Kmpp *ctx, RK_S32 *fd)
+ {
+     MPP_RET ret = MPP_OK;
+diff --git a/osal/allocator/allocator_dma_heap.c b/osal/allocator/allocator_dma_heap.c
+index b08cc7c..36fb62b 100644
+--- a/osal/allocator/allocator_dma_heap.c
++++ b/osal/allocator/allocator_dma_heap.c
+@@ -82,6 +82,10 @@ static int try_open_path(const char *name)
+     snprintf(buf, sizeof(buf) - 1, "%s%s", heap_path, name);
+     fd = open(buf, O_RDONLY | O_CLOEXEC); // read permission is enough
+ 
++    /* Rockchip RV1106 CMA heap is exposed at /dev/rk_dma_heap/rk-dma-heap-cma (cacheable) */
++    if (fd < 0 && strcmp(name, "cma") == 0)
++        fd = open("/dev/rk_dma_heap/rk-dma-heap-cma", O_RDONLY | O_CLOEXEC);
++
+     dma_heap_dbg_ops("open dma_heap %-24s -> fd %d\n", name, fd);
+ 
+     return fd;
+@@ -152,6 +156,14 @@ void dma_heap_init(void)
+             if (MPP_OK == try_flip_flag((RK_U32)i, MPP_ALLOC_FLAG_CACHABLE | MPP_ALLOC_FLAG_DMA32))
+                 continue;
+ 
++            /* Non-IOMMU SoCs (e.g. RV1106) only expose CMA heaps: fall back to CMA */
++            if (MPP_OK == try_flip_flag((RK_U32)i, MPP_ALLOC_FLAG_CMA))
++                continue;
++            if (MPP_OK == try_flip_flag((RK_U32)i, MPP_ALLOC_FLAG_CMA | MPP_ALLOC_FLAG_CACHABLE))
++                continue;
++            if (MPP_OK == try_flip_flag((RK_U32)i, MPP_ALLOC_FLAG_CMA | MPP_ALLOC_FLAG_DMA32))
++                continue;
++
+             dma_heap_dbg_chk("dma-heap type %x - %s remap failed\n", i, info->name);
+         }
+     }
+diff --git a/osal/mpp_ring.c b/osal/mpp_ring.c
+index c2a08de..8c8b223 100644
+--- a/osal/mpp_ring.c
++++ b/osal/mpp_ring.c
+@@ -9,8 +9,22 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include <sys/mman.h>
++#include <sys/syscall.h>
+ #include <linux/memfd.h>
+ 
++#ifndef MFD_CLOEXEC
++#define MFD_CLOEXEC 0x0001U
++#endif
++
++static inline int mpp_memfd_create(const char *name, unsigned int flags)
++{
++#ifdef __UCLIBC__
++    return (int)syscall(SYS_memfd_create, name, flags);
++#else
++    return memfd_create(name, flags);
++#endif
++}
++
+ #include "mpp_env.h"
+ #include "mpp_debug.h"
+ #include "mpp_common.h"
+@@ -153,7 +167,7 @@ rk_s32 mpp_ring_get(MppRing *ring, rk_s32 size, const char *name)
+     size_align = MPP_ALIGN(size, page_sz);
+ 
+     do {
+-        fd = memfd_create(name, MFD_CLOEXEC);
++        fd = mpp_memfd_create(name, MFD_CLOEXEC);
+         if (fd < 0) {
+             mpp_loge_f("failed to create memfd ret %d %s\n", fd, strerror(errno));
+             break;
+diff --git a/osal/mpp_runtime.c b/osal/mpp_runtime.c
+index bca906e..71afc3b 100644
+--- a/osal/mpp_runtime.c
++++ b/osal/mpp_runtime.c
+@@ -176,7 +176,8 @@ static void mpp_rt_srv_init()
+     srv->allocator_valid[MPP_BUFFER_TYPE_DRM] =
+         !access("/dev/dri/renderD128", F_OK | R_OK | W_OK) ||
+         !access("/dev/dri/card0", F_OK | R_OK | W_OK);
+-    srv->allocator_valid[MPP_BUFFER_TYPE_DMA_HEAP] = !access("/dev/dma_heap", F_OK | R_OK);
++    srv->allocator_valid[MPP_BUFFER_TYPE_DMA_HEAP] =
++        !access("/dev/dma_heap", F_OK | R_OK) || !access("/dev/rk_dma_heap", F_OK | R_OK);
+ 
+     if (!srv->allocator_valid[MPP_BUFFER_TYPE_ION] &&
+         !srv->allocator_valid[MPP_BUFFER_TYPE_DRM] &&
+diff --git a/osal/mpp_soc.c b/osal/mpp_soc.c
+index c146e55..70989b3 100644
+--- a/osal/mpp_soc.c
++++ b/osal/mpp_soc.c
+@@ -656,6 +656,18 @@ static const MppEncHwCap vepu58x = {
+     .reserved           = 0,
+ };
+ 
++static const MppEncHwCap vepu540c_rv1106 = {
++    .cap_coding         = (HAVE_AVC | HAVE_HEVC),
++    .type               = VPU_CLIENT_RKVENC,
++    .cap_fbc            = SOC_CAP_AFBC_V1 | SOC_CAP_AFBC_V2,
++    .cap_data_layout    = SOC_CAP_RASTER | SOC_CAP_AFBC16X16,
++    .cap_4k             = 0,
++    .cap_8k             = 0,
++    .cap_hw_osd         = 0,
++    .cap_hw_roi         = 1,
++    .reserved           = 0,
++};
++
+ static const MppEncHwCap vepu540c = {
+     .cap_coding         = CAP_CODING_VEPU540C,
+     .type               = VPU_CLIENT_RKVENC,
+@@ -1022,6 +1034,17 @@ static const MppSocInfo mpp_soc_infos[] = {
+         {   &vdpu382a, &rkjpegd, &vdpu2, &avspd, NULL, NULL, },
+         {   &vepu540c, NULL, NULL, NULL, },
+     },
++    {   /*
++         * rv1106 has codec:
++         * 1 - RK H.264/H.265 VEPU540C encoder (non-IOMMU, CMA; MJPEG disabled
++         *     because kernel 6.1 mpp_rkvenc2 lacks RV1106 non-IOMMU JPEG map)
++         */
++        "rv1106",
++        ROCKCHIP_SOC_RK3528,
++        HAVE_RKVENC,
++        {   NULL, NULL, NULL, NULL, NULL, NULL, },
++        {   &vepu540c_rv1106, NULL, NULL, NULL, },
++    },
+     {   /*
+          * rk3562 has codec:
+          * 1 - RK H.264/H.265/VP9 4K decoder
