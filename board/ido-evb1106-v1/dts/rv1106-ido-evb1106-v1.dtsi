@@ -164,9 +164,8 @@
 	vdd_arm: vdd-arm {
 		compatible = "regulator-fixed";
 		regulator-name = "vdd_arm";
-		regulator-min-microvolt = <800000>;
-		regulator-max-microvolt = <1000000>;
-		regulator-init-microvolt = <900000>;
+		regulator-min-microvolt = <900000>;
+		regulator-max-microvolt = <900000>;
 		regulator-always-on;
 		regulator-boot-on;
 	};
@@ -587,6 +586,11 @@
 /* PWM0_M0 (GPIO1_A2) is internal to the SOM; keep disabled (vdd_arm uses regulator-fixed) */
 &pwm0 {
 	status = "disabled";
+};
+
+/* Explicit IRQ name avoids -ENXIO fallback noise in Linux 6.1 RKNPU driver */
+&npu {
+	interrupt-names = "npu_irq";
 };
 
 /********** Board-specific Pinctrl Groups **********/
