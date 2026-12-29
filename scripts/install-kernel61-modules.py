@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deploy Linux 6.1 kernel modules, udev v4l_id, SNTP/RTC sync, and WS73V100 init to IDO-EVB1106-V1.
+"""Deploy Linux 6.1 kernel modules, helpers, RKNN 2.3.2 runtime, and init scripts to IDO-EVB1106-V1.
 
 Preserves factory Linux 5.10 paths, verifies module vermagic and shell syntax before
 atomic installation, writes backups to output/k61-backups/, and avoids putting large
@@ -16,12 +16,23 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 MOD_OUT = ROOT / "sdk/objs_kernel-6.1/modules_out/lib/modules"
 WS73_OUT = ROOT / "sdk/ws73v100-wifi/output/bin"
+RKNN_232 = ROOT / "sdk/rknn-2.3.2/librknnmrt.so"
 OVERLAY = ROOT / "board/ido-evb1106-v1/overlay/overlay-ido-evb1106-v1"
 LOADER = "/oem/usr/ko/insmod_ko.sh"
 WIFI_INIT = "/etc/init.d/S60wifi_init"
+MIC_INIT = "/etc/init.d/S60micinit"
 RTC_INIT = "/etc/init.d/S99rtcinit"
 V4L_ID_DST = "/lib/udev/v4l_id"
 SNTP_DST = "/usr/sbin/sntp-sync"
+ACODEC_DST = "/usr/sbin/acodec-init"
+ROBOT_CHK_DST = "/usr/bin/robot-check"
+RKNN_CHK_DST = "/usr/bin/rknn-check"
+RKNN_LIB_DST = "/opt/rknn-2.3.2/lib/librknnmrt.so"
+RKNN_ENV_DST = "/etc/profile.d/rknn232.sh"
+
+RKNN_ENV_SCRIPT = """# Isolated RKNN Runtime 2.3.2 location (does not replace factory /oem/usr/lib/librknnmrt.so)
+export RKNN_RUNTIME_DIR=/opt/rknn-2.3.2/lib
+"""
 
 K61_BLOCK_BEGIN = "# BEGIN IDO-K61-MANAGED\n"
 K61_BLOCK_END = "# END IDO-K61-MANAGED\n"
@@ -50,6 +61,7 @@ case "$_krel" in
 		[ -e /sys/module/video_rkcif/parameters/clr_unready_dev ] && echo 1 > /sys/module/video_rkcif/parameters/clr_unready_dev
 		[ -e /sys/module/video_rkisp/parameters/clr_unready_dev ] && echo 1 > /sys/module/video_rkisp/parameters/clr_unready_dev
 		__insmod "$_kdir/rga3.ko"
+		__insmod "$_kdir/rk_vcodec.ko"
 		__insmod "$_kdir/rknpu.ko"
 		__insmod "$_kdir/rve.ko"
 		# 5.10-only mpp_vcodec.ko and rockit.ko are intentionally skipped on 6.1.
@@ -91,6 +103,7 @@ def find_module_sources(release: str) -> dict[str, Path]:
         "imx415.ko": base / "drivers/media/i2c/imx415.ko",
         "gc2093.ko": base / "drivers/media/i2c/gc2093.ko",
         "rga3.ko": base / "drivers/video/rockchip/rga3/rga3.ko",
+        "rk_vcodec.ko": base / "drivers/video/rockchip/mpp/rk_vcodec.ko",
         "rve.ko": base / "drivers/video/rockchip/rve/rve.ko",
         "rknpu.ko": ROOT / "release/spi_nand-k61/rknpu.ko",
         "cfg80211.ko": base / "net/wireless/cfg80211.ko",
@@ -103,6 +116,11 @@ def find_module_sources(release: str) -> dict[str, Path]:
         if not src.is_file():
             raise SystemExit(f"Missing required 6.1 module: {src} ({name})")
     return mapping
+
+
+def extract_vermagic(blob: bytes) -> str:
+    m = re.search(rb"vermagic=([^\0]+)", blob)
+    return m.group(1).decode("ascii", errors="replace").strip() if m else ""
 
 
 def update_loader(current: str, restore: bool) -> str:
@@ -173,13 +191,18 @@ def main() -> None:
         changes.append((WIFI_INIT, current_wifi, target_wifi, "0755"))
 
     if not args.restore:
-        # Modules -> /lib/modules/<release>/ (never /oem)
-        vermagic_needle = f"vermagic={release} ".encode()
+        # Modules -> /lib/modules/<release>/ (never /oem); verify all share identical vermagic
         mod_sources = find_module_sources(release)
+        expected_vermagic = None
         for name, src in mod_sources.items():
             blob = src.read_bytes()
-            if vermagic_needle not in blob:
-                raise SystemExit(f"Module {src} does not match target vermagic {release!r}")
+            vm = extract_vermagic(blob)
+            if not vm.startswith(f"{release} "):
+                raise SystemExit(f"Module {src} vermagic {vm!r} does not match release {release!r}")
+            if expected_vermagic is None:
+                expected_vermagic = vm
+            elif vm != expected_vermagic:
+                raise SystemExit(f"Module {src} vermagic mismatch: {vm!r} != {expected_vermagic!r}")
             if name == "rknpu.ko" and b"fixed NPU clock:" not in blob:
                 raise SystemExit(f"Module {src} is missing fixed-clock RV1106 RKNPU patch")
             dst = f"/lib/modules/{release}/{name}"
@@ -187,26 +210,46 @@ def main() -> None:
             if old != blob:
                 changes.append((dst, old, blob, "0644"))
 
-        # Helper binaries & S99rtcinit
+        # Helper binaries, init scripts, and isolated RKNN Runtime 2.3.2
         v4l_bin = ROOT / "apps/v4l-id/v4l_id"
         sntp_bin = ROOT / "apps/sntp-sync/sntp-sync"
+        acodec_bin = ROOT / "apps/acodec-init/acodec-init"
+        robot_bin = ROOT / "apps/robot-check/robot-check"
+        rknn_chk_bin = ROOT / "apps/rknn-check/rknn-check"
         rtc_script = OVERLAY / "etc/init.d/S99rtcinit"
-        for p in (v4l_bin, sntp_bin, rtc_script):
+        mic_script = OVERLAY / "etc/init.d/S60micinit"
+        for p in (v4l_bin, sntp_bin, acodec_bin, robot_bin, rknn_chk_bin, rtc_script, mic_script):
             if not p.is_file():
                 raise SystemExit(f"Missing build artifact/script: {p}")
 
         rtc_bytes = rtc_script.read_bytes()
+        mic_bytes = mic_script.read_bytes()
+        rknn_env_bytes = RKNN_ENV_SCRIPT.encode()
         remote("sh -n", rtc_bytes)
-        for dst, blob, mode in (
+        remote("sh -n", mic_bytes)
+        remote("sh -n", rknn_env_bytes)
+
+        extras = [
             (V4L_ID_DST, v4l_bin.read_bytes(), "0755"),
             (SNTP_DST, sntp_bin.read_bytes(), "0755"),
+            (ACODEC_DST, acodec_bin.read_bytes(), "0755"),
+            (ROBOT_CHK_DST, robot_bin.read_bytes(), "0755"),
+            (RKNN_CHK_DST, rknn_chk_bin.read_bytes(), "0755"),
             (RTC_INIT, rtc_bytes, "0755"),
-        ):
+            (MIC_INIT, mic_bytes, "0755"),
+        ]
+        if RKNN_232.is_file():
+            extras.append((RKNN_LIB_DST, RKNN_232.read_bytes(), "0644"))
+            extras.append((RKNN_ENV_DST, rknn_env_bytes, "0644"))
+
+        for dst, blob, mode in extras:
             old = read_remote(dst)
             if old != blob:
                 changes.append((dst, old, blob, mode))
 
     print(f"Target: {args.host} (kernel {release})")
+    if not args.restore:
+        print(f"Module set vermagic: {expected_vermagic}")
     if not changes:
         print("All managed files are already up to date.")
     else:
@@ -259,7 +302,7 @@ def main() -> None:
             remote("rm -rf /root/ko-k61 && sync")
             print("Removed duplicate staging directory /root/ko-k61.")
 
-    print("Done. Reboot the board to verify cold-boot module loading and RTC continuity.")
+    print("Done. Reboot the board to verify cold-boot module loading and hardware tests.")
 
 
 if __name__ == "__main__":
