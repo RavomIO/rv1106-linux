@@ -13,6 +13,7 @@
 ├── apps/
 │   ├── acodec-init/    # 零外部依赖 RV1106 ACODEC 双麦 ALSA 控制初始化工具
 │   ├── board-probe/    # RV1106 uClibc 交叉编译自检应用模板（零警告）
+│   ├── pawn-proto/     # 棋子控制协议、鉴权/隐私状态机薄库、CLI 与单元测试（#15）
 │   ├── rknn-check/     # RKNN Runtime 2.3.2 隔离加载与 NPU 回归检查工具
 │   ├── robot-check/    # PREEMPT/HRTIMER/WDT/UART4/SPI0/PWM2 硬件自检工具
 │   ├── sntp-sync/      # 零外部依赖 uClibc SNTPv4 校时客户端（~9.4 KiB）
@@ -26,8 +27,11 @@
 │   ├── overlay/        # 精简 rootfs 覆盖层（hostname、sshd、双 MIC ACODEC、WS73V100、RTC/SNTP）
 │   └── patches/        # 幂等补丁（5.10 OpenSSL 4.0 兼容、6.1 RKNPU 固定时钟）
 ├── docs/
-│   ├── hardware/       # 规格书、硬件设计指南、核心板 PINOUT 表
-│   └── manuals/        # 官方 Linux 开发/使用、NPU、星闪手册
+│   ├── hardware/                       # 规格书、硬件设计指南、核心板 PINOUT 表
+│   ├── manuals/                        # 官方 Linux 开发/使用、NPU、星闪手册
+│   ├── hardware-interface-contract.md  # EVB/定制底板硬件接口契约草案（#14）
+│   ├── power-budget-template.md        # 分模块功耗实测与 6 小时续航评估模板（#13）
+│   └── spi-nand-ota-recovery.md        # 128MB SPI NAND 只读 rootfs 与恢复流程（#16）
 └── scripts/
     ├── install-fedora-deps.sh      # 安装 Fedora 原生编译依赖
     ├── fetch-sdk.sh                # 拉取开源 luckfox-pico SDK
@@ -37,6 +41,8 @@
     ├── build-mpp-rv1106.sh         # 交叉编译开源 rockchip-linux/mpp（RV1106 VEPU540C + CMA）
     ├── install-rknpu61.py          # 单独部署/回退 6.1 RKNPU 模块
     ├── install-kernel61-modules.py # 原子部署 6.1 全部模块、工具、RKNN 2.3.2 与启动脚本
+    ├── power-profile.sh            # 板端功耗采样与可逆静默模式辅助脚本（#13，默认 dry-run）
+    ├── prepare-trial-overlay.sh    # 试用版 Buildroot 安全加固 overlay 暂存生成脚本（#16，默认 dry-run）
     └── deploy-run.sh               # 一键交叉编译并通过 ADB over TCP/IP 推到真机运行
 ```
 
@@ -139,8 +145,12 @@ ADB_TARGET=<板子IP>:5555 ./scripts/deploy-run.sh apps/board-probe -- --version
 - **默认登录**：`root` / `luckfox`（沿用上游 `overlay-luckfox-buildroot-shadow`，支持串口与 SSH 登录）
 
 ### 已知限制与待推进项（详见 GitHub Issues）
-- **IMX415 实体模组探测（#6）**：6.1 驱动与双路时钟/GPIO 矩阵排查已排除软件侧因素，待现场核对 FPC 排线、24-pin 线序与供电后验证取帧。
-- **WS73V100 独立供电实测（#7）**：专有驱动源码（`sdk/ws73v100-wifi/`）不提交进本仓库；6.1 驱动（已对齐 `PREEMPT` vermagic）与 `S60wifi_init` 已部署，待切换 9–30V DC-IN 独立供电并拔出 Type-C 后实测 USB Host 枚举与联网。
+- **硬件短路风险：22-Pin 幸狐 `IMX415-98` 模组（#12，关联 #6）**：`IDO-EVB1106-V1` 24/32-Pin CSI 接口与幸狐 22-Pin 模组线序不兼容，直接插接可能导致 `1.8V <-> GND` 短路，**严禁直插**；`IMX415` 实体模组探测（#6）待更换兼容模组或转接板后现场验证取帧。
+- **WS73V100 独立供电实测（#7）**：专有驱动源码（`sdk/ws73v100-wifi/`）不提交进本仓库；6.1 驱动（已对齐 `PREEMPT` vermagic）与 `S60wifi_init` 已部署。当前仅使用 Type-C 单线供电（`usb_mode=device`，硬件断开 USB Host），待备齐 9–30V DC-IN 独立供电并拔出 Type-C 后实测 USB Host 枚举与联网。
+- **功耗实测与 6 小时续航评估（#13）**：`scripts/power-profile.sh`（默认 `dry-run`）与 `docs/power-budget-template.md` 已就绪并在真机完成状态/采样验证，待外接功率计补齐真实电流/功耗/电池参数。
+- **EVB / 定制底板硬件接口契约（#14）**：`docs/hardware-interface-contract.md` 已与仓库 `.dtsi` 及 `IDO-SOM1106-S1_PINOUT.xlsx` 交叉核对；定制底板 `RV1106G3` PCB1 侧未在本仓库出现的引脚仍标注 `[TBD]`，待核对原理图。
+- **控制协议与安全状态机（#15）**：`apps/pawn-proto/` 薄库、CLI 与宿主机单元测试已通过（ARM uClibc 交叉编译零警告，并在真机通过未配对拒绝与状态查询验证）；待与手机 App 对齐错误码并接入实际硬件执行器。
+- **只读 rootfs、试用版加固与恢复流程（#16）**：`scripts/prepare-trial-overlay.sh`（默认 `dry-run`）与 `docs/spi-nand-ota-recovery.md` 已落地，待在物理开发板完成只读 rootfs 切换与恢复实测。
 
 ---
 
