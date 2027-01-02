@@ -1,0 +1,330 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/update (e.g. v0.1.0-beta.1)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark release as pre-release"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  LUCKFOX_SDK_SHA: 9765a709db7dc0732a53f1665e0c0f0074764ec7
+  KERNEL61_SHA: 77168c8d5ab82399f65a80e9f807b50ba37cf483
+  MPP_SHA: 9b56348cc61393c84662e6d6dd78feae67773a36
+  TOOLCHAIN_PATH: sdk/luckfox-pico/tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf
+
+jobs:
+  prepare:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Determine tag and prerelease flag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+            PRERELEASE="${INPUT_PRERELEASE}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            if [[ "${TAG}" == *-* ]]; then
+              PRERELEASE="true"
+            else
+              PRERELEASE="false"
+            fi
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved tag=${TAG}, prerelease=${PRERELEASE}"
+
+  build-apps:
+    name: Build Board Apps
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache RV1106 cross toolchain
+        id: cache-toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TOOLCHAIN_PATH }}
+          key: rv1106-toolchain-${{ env.LUCKFOX_SDK_SHA }}
+
+      - name: Fetch RV1106 cross toolchain (sparse checkout)
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p sdk/luckfox-pico
+          git -C sdk/luckfox-pico init
+          git -C sdk/luckfox-pico remote add origin https://github.com/LuckfoxTECH/luckfox-pico.git
+          git -C sdk/luckfox-pico config core.sparseCheckout true
+          echo "tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf" > sdk/luckfox-pico/.git/info/sparse-checkout
+          git -C sdk/luckfox-pico fetch --depth 1 origin "${LUCKFOX_SDK_SHA}"
+          git -C sdk/luckfox-pico checkout --detach FETCH_HEAD
+
+      - name: Cross-compile and package apps
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          STAGE="dist/apps"
+          mkdir -p "${STAGE}"
+          for dir in apps/*; do
+            [ -f "${dir}/Makefile" ] || continue
+            make -C "${dir}" clean all
+          done
+          cp -v \
+            apps/acodec-init/acodec-init \
+            apps/board-probe/board-probe \
+            apps/rknn-check/rknn-check \
+            apps/robot-check/robot-check \
+            apps/sntp-sync/sntp-sync \
+            apps/v4l-id/v4l_id \
+            "${STAGE}/"
+          file "${STAGE}/"*
+          tar -czf "dist/ido-evb1106-v1-apps-${TAG}.tar.gz" -C "${STAGE}" .
+
+      - name: Upload apps artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apps
+          path: dist/ido-evb1106-v1-apps-*.tar.gz
+          if-no-files-found: error
+
+  build-mpp:
+    name: Build MPP (VEPU540C)
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build git
+
+      - name: Cache RV1106 cross toolchain
+        id: cache-toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TOOLCHAIN_PATH }}
+          key: rv1106-toolchain-${{ env.LUCKFOX_SDK_SHA }}
+
+      - name: Fetch RV1106 cross toolchain (sparse checkout)
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p sdk/luckfox-pico
+          git -C sdk/luckfox-pico init
+          git -C sdk/luckfox-pico remote add origin https://github.com/LuckfoxTECH/luckfox-pico.git
+          git -C sdk/luckfox-pico config core.sparseCheckout true
+          echo "tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf" > sdk/luckfox-pico/.git/info/sparse-checkout
+          git -C sdk/luckfox-pico fetch --depth 1 origin "${LUCKFOX_SDK_SHA}"
+          git -C sdk/luckfox-pico checkout --detach FETCH_HEAD
+
+      - name: Fetch pinned rockchip-linux/mpp
+        run: |
+          mkdir -p sdk/mpp
+          git -C sdk/mpp init
+          git -C sdk/mpp remote add origin https://github.com/rockchip-linux/mpp.git
+          git -C sdk/mpp fetch --depth 1 origin "${MPP_SHA}"
+          git -C sdk/mpp checkout --detach FETCH_HEAD
+
+      - name: Cross-compile and package MPP
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ./scripts/build-mpp-rv1106.sh
+          mkdir -p dist
+          tar -czf "dist/ido-evb1106-v1-mpp-rv1106-k61-${TAG}.tar.gz" -C release/mpp-rv1106-k61 .
+
+      - name: Upload MPP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mpp
+          path: dist/ido-evb1106-v1-mpp-rv1106-k61-*.tar.gz
+          if-no-files-found: error
+
+  build-kernel61:
+    name: Build Linux 6.1.172 Kernel & Modules
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex build-essential cpio rsync xz-utils python3 \
+            libssl-dev libelf-dev libncurses-dev device-tree-compiler kmod
+
+      - name: Cache RV1106 cross toolchain
+        id: cache-toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TOOLCHAIN_PATH }}
+          key: rv1106-toolchain-${{ env.LUCKFOX_SDK_SHA }}
+
+      - name: Fetch RV1106 cross toolchain (sparse checkout)
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p sdk/luckfox-pico
+          git -C sdk/luckfox-pico init
+          git -C sdk/luckfox-pico remote add origin https://github.com/LuckfoxTECH/luckfox-pico.git
+          git -C sdk/luckfox-pico config core.sparseCheckout true
+          echo "tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf" > sdk/luckfox-pico/.git/info/sparse-checkout
+          git -C sdk/luckfox-pico fetch --depth 1 origin "${LUCKFOX_SDK_SHA}"
+          git -C sdk/luckfox-pico checkout --detach FETCH_HEAD
+
+      - name: Fetch pinned rockchip-linux/kernel (develop-6.1)
+        run: |
+          mkdir -p sdk/kernel-6.1
+          git -C sdk/kernel-6.1 init
+          git -C sdk/kernel-6.1 remote add origin https://github.com/rockchip-linux/kernel.git
+          git -C sdk/kernel-6.1 fetch --depth 1 origin "${KERNEL61_SHA}"
+          git -C sdk/kernel-6.1 checkout --detach FETCH_HEAD
+
+      - name: Configure, build kernel, DTBs, modules, and rknpu.ko
+        run: |
+          set -euo pipefail
+          ./scripts/build-kernel61.sh configure
+          ./scripts/build-kernel61.sh build
+          ./scripts/build-kernel61.sh modules_install
+
+      - name: Package Linux 6.1.172 bundle
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          STAGE="dist/kernel-6.1.172"
+          mkdir -p "${STAGE}/dtbs"
+          cp -v sdk/objs_kernel-6.1/arch/arm/boot/zImage "${STAGE}/"
+          cp -v sdk/objs_kernel-6.1/arch/arm/boot/dts/rv1106-ido-evb1106-v1-*.dtb "${STAGE}/dtbs/"
+          cp -v release/spi_nand-k61/rknpu.ko "${STAGE}/"
+          tar -czf "${STAGE}/modules-6.1.172.tar.gz" -C sdk/objs_kernel-6.1/modules_out lib/modules
+          cat > "${STAGE}/BUILD_MANIFEST.txt" <<EOF
+          repo: ${GITHUB_REPOSITORY}
+          tag: ${TAG}
+          commit: ${GITHUB_SHA}
+          luckfox_pico_sha: ${LUCKFOX_SDK_SHA}
+          kernel_6_1_sha: ${KERNEL61_SHA}
+          mpp_sha: ${MPP_SHA}
+          kernel_release: $(cat sdk/objs_kernel-6.1/include/config/kernel.release)
+          built_at_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+          EOF
+          tar -czf "dist/ido-evb1106-v1-kernel-6.1.172-${TAG}.tar.gz" -C "${STAGE}" .
+
+      - name: Upload kernel 6.1 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel61
+          path: dist/ido-evb1106-v1-kernel-6.1.172-*.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-apps, build-mpp, build-kernel61]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS and Release Notes
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum -- *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+
+          cat > RELEASE_NOTES.md <<EOF
+          # IDO-EVB1106-V1 (RV1106) Linux BSP ${TAG}
+
+          > [!WARNING]
+          > **硬件安全提醒（Issue #12）**：幸狐 **22-Pin IMX415-98** 摄像头模组与 IDO-EVB1106-V1 底板 **24/32-Pin CSI** 接口**引脚不兼容**，直接插入可能导致短路损坏。连接任何摄像头模组前请先对照 \`docs/hardware/\` 核对线序与供电。
+
+          ## 构建说明与附件
+
+          本 Release 由 GitHub Actions 自动构建并生成校验值（\`SHA256SUMS.txt\`）：
+
+          | 附件 | 内容 |
+          | :--- | :--- |
+          | \`ido-evb1106-v1-kernel-6.1.172-${TAG}.tar.gz\` | Linux \`6.1.172\` \`zImage\`、三份板级 DTB（\`spi-nand\` / \`emmc\` / \`sd\`）、\`rknpu.ko\`、完整内核模块包 \`modules-6.1.172.tar.gz\` 及 \`BUILD_MANIFEST.txt\` |
+          | \`ido-evb1106-v1-mpp-rv1106-k61-${TAG}.tar.gz\` | 交叉编译的开源 \`rockchip-linux/mpp\`（RV1106 VEPU540C + CMA）：\`librockchip_mpp.so*\` 与 \`mpi_enc_test\` |
+          | \`ido-evb1106-v1-apps-${TAG}.tar.gz\` | 6 个 ARM uClibc 板端工具：\`acodec-init\`、\`board-probe\`、\`rknn-check\`、\`robot-check\`、\`sntp-sync\`、\`v4l_id\` |
+          | \`SHA256SUMS.txt\` | 所有归档附件的 SHA-256 校验值 |
+
+          ### 已锁定的上游源码版本
+          - \`LuckfoxTECH/luckfox-pico\`（工具链）：\`${LUCKFOX_SDK_SHA}\`
+          - \`rockchip-linux/kernel\`（\`develop-6.1\`）：\`${KERNEL61_SHA}\`
+          - \`rockchip-linux/mpp\`：\`${MPP_SHA}\`
+
+          ## 当前已知限制与说明
+
+          - **尚不包含独立整包 \`update.img\`**：Linux 5.10 \`spi_nand\` 完整固件需按 [README.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/README.md) 在本机构建（CI 补齐见 #20）；Linux 6.1 FIT \`boot.img\` 仍依赖 5.10 构建产物（\`mkimage\` / \`boot.its\`，解耦与完整镜像规划见 #18）。
+          - **专有组件未打包**：\`WS73V100\` 无线驱动源码及 \`RKNN Runtime 2.3.2\` 动态库不在本仓库开源范围内，不包含在 Release 附件中。
+          - **其他跟进事项**：#17（仓库开源许可证与 \`docs/\` 版权边界）、#19（在本地脚本中默认锁定上游验证 Commit）。
+          - **待验证事项**：
+            - #6：双路 CSI 上 IMX415 实体模组探测待现场核对排线与供电后验证取帧
+            - #7：WS73V100 在 6.1 内核下待切换 9–30V DC-IN 独立供电并拔出 Type-C 后实测 USB Host 与联网
+            - #12：幸狐 22-Pin IMX415-98 模组与底板 24/32-Pin CSI 接口不兼容短路风险
+
+          ## 校验方式
+
+          \`\`\`bash
+          sha256sum -c SHA256SUMS.txt
+          \`\`\`
+          EOF
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+            gh release edit "${TAG}" --notes-file RELEASE_NOTES.md
+          else
+            PRE_FLAG=""
+            if [ "${PRERELEASE}" = "true" ]; then
+              PRE_FLAG="--prerelease"
+            fi
+            # shellcheck disable=SC2086
+            gh release create "${TAG}" release-assets/* \
+              --title "IDO-EVB1106-V1 BSP ${TAG}" \
+              --notes-file RELEASE_NOTES.md \
+              --target "${GITHUB_SHA}" \
+              ${PRE_FLAG}
+          fi

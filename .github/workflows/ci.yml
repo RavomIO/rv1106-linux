@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LUCKFOX_SDK_SHA: 9765a709db7dc0732a53f1665e0c0f0074764ec7
+  TOOLCHAIN_PATH: sdk/luckfox-pico/tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf
+
+jobs:
+  lint:
+    name: Script & Overlay Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+
+      - name: Check shell scripts syntax and shellcheck
+        run: |
+          bash -n scripts/*.sh
+          shellcheck -S warning scripts/*.sh
+          for f in board/ido-evb1106-v1/overlay/overlay-ido-evb1106-v1/etc/init.d/*; do
+            sh -n "$f"
+          done
+
+      - name: Check Python scripts syntax
+        run: python3 -m py_compile scripts/*.py
+
+  build-apps:
+    name: Cross-compile Apps
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache RV1106 cross toolchain
+        id: cache-toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TOOLCHAIN_PATH }}
+          key: rv1106-toolchain-${{ env.LUCKFOX_SDK_SHA }}
+
+      - name: Fetch RV1106 cross toolchain (sparse checkout)
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p sdk/luckfox-pico
+          git -C sdk/luckfox-pico init
+          git -C sdk/luckfox-pico remote add origin https://github.com/LuckfoxTECH/luckfox-pico.git
+          git -C sdk/luckfox-pico config core.sparseCheckout true
+          echo "tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf" > sdk/luckfox-pico/.git/info/sparse-checkout
+          git -C sdk/luckfox-pico fetch --depth 1 origin "${LUCKFOX_SDK_SHA}"
+          git -C sdk/luckfox-pico checkout --detach FETCH_HEAD
+
+      - name: Build and verify all apps
+        run: |
+          set -euo pipefail
+          for dir in apps/*; do
+            [ -f "${dir}/Makefile" ] || continue
+            echo "::group::Building ${dir}"
+            make -C "${dir}" clean all
+            echo "::endgroup::"
+          done
+          for bin in \
+            apps/acodec-init/acodec-init \
+            apps/board-probe/board-probe \
+            apps/rknn-check/rknn-check \
+            apps/robot-check/robot-check \
+            apps/sntp-sync/sntp-sync \
+            apps/v4l-id/v4l_id; do
+            test -f "${bin}"
+            file "${bin}"
+            file "${bin}" | grep -q "ARM"
+          done
