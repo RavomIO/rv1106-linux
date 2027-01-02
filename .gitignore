@@ -10,6 +10,8 @@ apps/v4l-id/v4l_id
 apps/acodec-init/acodec-init
 apps/robot-check/robot-check
 apps/rknn-check/rknn-check
+apps/pawn-proto/pawn-proto
+apps/pawn-proto/test_pawn_proto
 *.o
 __pycache__/
 
