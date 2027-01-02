@@ -73,8 +73,12 @@
 ### 2. Linux 6.1.172 内核编译与真机持久化部署
 
 ```bash
-# 克隆 6.1 内核树（首次运行）
-git clone --depth 1 -b develop-6.1 https://github.com/rockchip-linux/kernel.git sdk/kernel-6.1
+# 克隆 6.1 内核树（首次运行，默认锁定已验证 commit 77168c8d5ab82399f65a80e9f807b50ba37cf483）
+KERNEL61_SHA="${KERNEL61_SHA:-77168c8d5ab82399f65a80e9f807b50ba37cf483}"
+mkdir -p sdk/kernel-6.1 && git -C sdk/kernel-6.1 init && \
+  git -C sdk/kernel-6.1 remote add origin https://github.com/rockchip-linux/kernel.git && \
+  git -C sdk/kernel-6.1 fetch --depth 1 origin "${KERNEL61_SHA}" && \
+  git -C sdk/kernel-6.1 checkout --detach FETCH_HEAD
 
 # 编译 6.1.172 zImage、三份 DTB、模块及 SPI NAND FIT boot.img（产物在 release/spi_nand-k61/）
 ./scripts/build-kernel61.sh all

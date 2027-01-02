@@ -4,14 +4,20 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MPP_DIR="${ROOT_DIR}/sdk/mpp"
+MPP_REPO="${MPP_REPO:-https://github.com/rockchip-linux/mpp.git}"
+MPP_SHA="${MPP_SHA:-9b56348cc61393c84662e6d6dd78feae67773a36}"
 BUILD_DIR="${MPP_DIR}/build_rv1106"
 PATCH="${ROOT_DIR}/board/ido-evb1106-v1/patches/mpp/0001-mpp-rv1106-vepu540c-cma.patch"
 TOOLCHAIN="${ROOT_DIR}/sdk/luckfox-pico/tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-"
 OUT_DIR="${ROOT_DIR}/release/mpp-rv1106-k61"
 
 if [ ! -d "${MPP_DIR}" ]; then
-    echo "Cloning rockchip-linux/mpp into ${MPP_DIR}..."
-    git clone --depth 1 https://github.com/rockchip-linux/mpp.git "${MPP_DIR}"
+    echo "Fetching ${MPP_REPO} @ ${MPP_SHA} into ${MPP_DIR}..."
+    mkdir -p "${MPP_DIR}"
+    git -C "${MPP_DIR}" init
+    git -C "${MPP_DIR}" remote add origin "${MPP_REPO}"
+    git -C "${MPP_DIR}" fetch --depth 1 origin "${MPP_SHA}"
+    git -C "${MPP_DIR}" checkout --detach FETCH_HEAD
 fi
 
 if ! /usr/bin/git -C "${MPP_DIR}" apply --reverse --check "${PATCH}" 2>/dev/null; then

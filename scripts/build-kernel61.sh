@@ -39,10 +39,11 @@ case "${ACTION}" in
         ;;
 esac
 
+KERNEL61_SHA="${KERNEL61_SHA:-77168c8d5ab82399f65a80e9f807b50ba37cf483}"
 if [ ! -d "${KERNEL_DIR}" ]; then
     echo "Error: ${KERNEL_DIR} not found." >&2
-    echo "Clone it with: git clone --depth 1 -b develop-6.1 https://github.com/rockchip-linux/kernel.git sdk/kernel-6.1" >&2
-    echo "Verified HEAD: 77168c8d5ab82399f65a80e9f807b50ba37cf483 (Linux 6.1.172)" >&2
+    echo "Fetch verified commit (${KERNEL61_SHA}, Linux 6.1.172) with:" >&2
+    echo "  mkdir -p sdk/kernel-6.1 && git -C sdk/kernel-6.1 init && git -C sdk/kernel-6.1 remote add origin https://github.com/rockchip-linux/kernel.git && git -C sdk/kernel-6.1 fetch --depth 1 origin ${KERNEL61_SHA} && git -C sdk/kernel-6.1 checkout --detach FETCH_HEAD" >&2
     exit 1
 fi
 
