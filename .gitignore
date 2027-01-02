@@ -23,3 +23,7 @@ __pycache__/
 .DS_Store
 *~
 *.swp
+
+# Untracked vendor IMX415 datasheets (keep local, do not commit accidentally)
+docs/hardware/IMX415-AAQR_Flyer.pdf
+docs/hardware/数据手册IMX415-AAQR-C_Datasheet_E19504(1) (1).pdf

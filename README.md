@@ -147,3 +147,10 @@ ADB_TARGET=<板子IP>:5555 ./scripts/deploy-run.sh apps/board-probe -- --version
 ## 如何分辨板载是 eMMC 还是 SPI NAND
 1. **看核心板丝印 / 芯片封装**（对照 `docs/hardware/IDO-SOM1106-S1_核心板规格书.pdf` 第 4 页与第 11 页）：eMMC 为较大的 BGA 方形芯片（8GB），SPI NAND 为较小的 8-pin WSON/SOP 芯片（128/256/512MB）；包装标签型号含 `E8` 为 eMMC，含 `N128`/`N256`/`N512` 为 NAND。
 2. **插 Type-C 进 Loader 模式查**：按住背面 `Recovery` 键上电，在主机用瑞芯微 `upgrade_tool` / `RKDevTool` 读取 Flash 信息即可直接看到 eMMC 或 SPI NAND 容量。
+
+---
+
+## 开源协议（License）
+
+- 本仓库原创的脚本、板级配置、overlay 与用户态应用（`apps/`、`scripts/`、`board/ido-evb1106-v1/` 中非第三方补丁/设备树部分）采用 **[Apache License 2.0](LICENSE)**（参考商业开源常见做法：含显式专利授权与商标保留条款）。
+- Linux 内核补丁、设备树（DTS/DTSI）、上游 SDK（`luckfox-pico`、`rockchip-linux/kernel`、`rockchip-linux/mpp`）及 `docs/` 中的厂商规格书与手册，均保留其各自原权利人的许可与版权（如内核补丁与设备树沿用 GPL-2.0）。
